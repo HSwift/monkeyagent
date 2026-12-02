@@ -10,6 +10,36 @@ const navigation = z
   .optional();
 const contracts: Record<string, z.ZodType> = {
   'runtime.sleep': z.tuple([z.number().min(0).max(60000)]),
+  'bu.state': z.tuple([
+    z.strictObject({ max: z.number().int().min(200).max(12000).optional() }).optional(),
+  ]),
+  'bu.click': z.tuple([z.number().int().positive()]),
+  'bu.type': z.tuple([
+    z.number().int().positive(),
+    text.max(20000),
+    z.strictObject({ enter: z.boolean().optional() }).optional(),
+  ]),
+  inspect_element: z.tuple([text.trim().min(1).max(2000)]),
+  wait_for_element: z.tuple([
+    text.trim().min(1).max(2000),
+    z
+      .strictObject({
+        state: z
+          .enum([
+            'attached',
+            'detached',
+            'visible',
+            'hidden',
+            'enabled',
+            'disabled',
+            'checked',
+            'unchecked',
+          ])
+          .optional(),
+        timeout: z.number().min(0).max(60).optional(),
+      })
+      .optional(),
+  ]),
   'http.request': httpRequestSchema,
   'networks.status': z.tuple([]),
   'networks.getHAR': z.tuple([]),
@@ -46,10 +76,20 @@ const contracts: Record<string, z.ZodType> = {
       })
       .optional(),
   ]),
+  'fs.read_file': z.tuple([id]),
+  'fs.read_range': z.tuple([
+    id,
+    z
+      .strictObject({
+        offset: z.number().int().min(0).optional(),
+        limit: z.number().int().min(1).max(64000).optional(),
+      })
+      .optional(),
+  ]),
   'fs.write': z.tuple([id, text, id.optional()]),
-  'fs.edit': z.tuple([id, text.min(1), text, id]),
-  'fs.remove': z.tuple([id, id]),
-  'fs.rename': z.tuple([id, id, id]),
+  'fs.edit': z.tuple([id, text.min(1), text, id.optional()]),
+  'fs.remove': z.tuple([id, id.optional()]),
+  'fs.rename': z.tuple([id, id, id.optional()]),
   'fs.search': z.tuple([text, text.optional()]),
   'browser.connect': z.tuple([]),
   'browser.disconnect': z.tuple([]),
@@ -86,6 +126,39 @@ const contracts: Record<string, z.ZodType> = {
   'scripts.apply': z.tuple([id]),
   'scripts.status': z.tuple([id]),
   'scripts.setEnabled': z.tuple([id, z.boolean()]),
+  'scripts.verify': z.tuple([id, text.min(1)]),
+};
+
+const signatures: Record<string, string> = {
+  'bu.state':
+    'await bu.state({max:3000}); IDs are backendDOMNodeIds for bu.click/type. Use a focused DOM query for bulk data; a preview may be shortened.',
+  'bu.click':
+    'await bu.click(id); id is a numeric element ID from bu.state() or wait_for_element().',
+  'bu.type':
+    'await bu.type(id, text, {enter:false}); replaces input/textarea text; empty text clears it.',
+  wait_for_element:
+    'await wait_for_element(selector, {state:"visible",timeout:10}); timeout is seconds; states: attached/detached/visible/hidden/enabled/disabled/checked/unchecked. Check .matched; .id is usable by bu.click/type.',
+  'fs.read_file':
+    'await fs.read_file(path) returns complete TEXT, up to 64000 characters. JSON.parse(await fs.read_file(path)).',
+  'fs.read':
+    'await fs.read(path,{offset:0,limit:2000}) returns {content,revision,...}, NOT text. Prefer fs.read_file(path) for whole text, or fs.read_range(path,{offset,limit}) for 0-based character ranges.',
+  'fs.read_range':
+    'await fs.read_range(path,{offset:0,limit:2000}) returns {content,offset,totalLength,truncated,revision}. offset/limit count characters, not lines.',
+  'fs.write':
+    'await fs.write(path,text); reads/writes share automatic revision tracking with Read/Write/Edit. Read existing files first. Optional legacy third argument is a revision STRING, not an options object.',
+  'fs.edit':
+    'await fs.edit(path,old_string,new_string); read first; exactly one match. Revisions are tracked automatically.',
+  'fs.remove': 'await fs.remove(path); read first; revisions are tracked automatically.',
+  'fs.rename':
+    'await fs.rename(path,to); read first; destination must not exist; revisions are tracked automatically.',
+  'browser.evaluate':
+    'return await browser.evaluate(expression, {contextId,sessionId}); returns the page value directly. No timeout option here: set timeout in the outer repl tool (milliseconds). Save cross-call data in state, e.g. state.rows = await browser.evaluate(expression).',
+  'browser.reload':
+    'await browser.reload({waitUntil:"domcontentloaded",timeoutMs:15000}); timeoutMs is milliseconds.',
+  'browser.navigate':
+    'await browser.navigate(url,{waitUntil:"domcontentloaded",timeoutMs:15000}); timeoutMs is milliseconds.',
+  'scripts.verify':
+    'await scripts.verify(path, booleanExpression); only for a current installed userscript. Data-only tasks compare data directly; no installation is needed.',
 };
 
 export function validateHostCall(method: string, args: unknown[]) {
@@ -102,7 +175,7 @@ export function validateHostCall(method: string, args: unknown[]) {
       .join('; ');
     throw new AgentError(
       'invalid_input',
-      `${method}: ${issues}. See /docs/agent-guide.md for the API documentation index.`,
+      `${method}: ${issues}. ${signatures[method] ?? 'See /docs/agent-guide.md for this API.'}`,
     );
   }
 }

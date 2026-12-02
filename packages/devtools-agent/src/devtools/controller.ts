@@ -65,6 +65,7 @@ export class Controller {
   private abort?: AbortController;
   private toolsAbort = new AbortController();
   private operationSignal?: AbortSignal;
+  private replObservations: NonNullable<ToolResult['observations']> = [];
   private activeStream?: string;
   private chunks: UIMessageChunk[] = [];
   private ports = new Set<MessagePort>();
@@ -853,6 +854,7 @@ export class Controller {
       }
       this.publish();
       this.operationSignal = signal;
+      this.replObservations = [];
       let result: ToolResult;
       try {
         const value = await fn();
@@ -869,6 +871,16 @@ export class Controller {
         result = { success: false, error: errorData(error), durationMs: performance.now() - start };
         operation.status =
           signal?.aborted || result.error?.code === 'timeout' ? 'unknown' : 'failed';
+      }
+      if (name === 'repl' && this.replObservations.length) {
+        // Directly returned views already appear in value; helper-only calls still display them.
+        const returned = JSON.stringify(result.value);
+        const observations = this.replObservations.filter(
+          (observation) => JSON.stringify(observation.value) !== returned,
+        );
+        if (observations.length) result.observations = observations;
+        result.warnings = result.warnings?.filter((warning) => warning.code !== 'undefined_return');
+        if (!result.warnings?.length) delete result.warnings;
       }
       operation.endedAt = Date.now();
       operation.output = result;
@@ -887,6 +899,40 @@ export class Controller {
     signal?.throwIfAborted();
     validateHostCall(method, args);
     switch (method) {
+      case 'bu.state':
+      case 'inspect_element':
+      case 'bu.click':
+      case 'bu.type':
+      case 'wait_for_element': {
+        const readSignal = AbortSignal.any([
+          ...(signal ? [signal] : []),
+          ...(runSignal ? [runSignal] : []),
+        ]);
+        let value: unknown;
+        if (method === 'bu.state')
+          value = await this.browser.pageState(args[0] as { max?: number } | undefined, readSignal);
+        else if (method === 'inspect_element')
+          value = await this.browser.inspectElement(args[0] as string, readSignal);
+        else if (method === 'bu.click')
+          value = await this.browser.click(args[0] as number, readSignal);
+        else if (method === 'bu.type')
+          value = await this.browser.type(
+            args[0] as number,
+            args[1] as string,
+            args[2] as { enter?: boolean } | undefined,
+            readSignal,
+          );
+        else
+          value = await this.browser.waitForElement(
+            args[0] as string,
+            args[1] as Parameters<BrowserSession['waitForElement']>[1],
+            readSignal,
+          );
+        readSignal.throwIfAborted();
+        this.replObservations.push({ name: method, value });
+        this.replObservations = this.replObservations.slice(-2);
+        return value;
+      }
       case 'runtime.sleep':
         return sleep(args[0] as number, signal);
       case 'http.request':
@@ -921,17 +967,42 @@ export class Controller {
       case 'fs.list':
         return this.workspace.list(...(args as [string?]));
       case 'fs.read':
-        return this.workspace.read(...(args as [string, { offset?: number; limit?: number }?]));
-      case 'fs.write':
-        return fileSummary(await this.workspace.write(...(args as [string, string, string?])));
-      case 'fs.edit':
-        return fileSummary(
-          await this.workspace.edit(...(args as [string, string, string, string])),
+        return this.fileTools.readRecord(
+          ...(args as [string, { offset?: number; limit?: number }?]),
         );
+      case 'fs.read_range':
+        return this.fileTools.readRecord(args[0] as string, {
+          limit: 32000,
+          ...(args[1] as object),
+        });
+      case 'fs.read_file':
+        return this.fileTools.readFile(args[0] as string);
+      case 'fs.write':
+      case 'fs.edit':
       case 'fs.remove':
-        return this.workspace.remove(...(args as [string, string]));
-      case 'fs.rename':
-        return fileSummary(await this.workspace.rename(...(args as [string, string, string])));
+      case 'fs.rename': {
+        let value: unknown;
+        if (method === 'fs.write')
+          value = await this.fileTools.write({
+            file_path: args[0] as string,
+            content: args[1] as string,
+            expectedRevision: args[2] as string | undefined,
+          });
+        else if (method === 'fs.edit')
+          value = await this.fileTools.edit({
+            file_path: args[0] as string,
+            old_string: args[1] as string,
+            new_string: args[2] as string,
+            expectedRevision: args[3] as string | undefined,
+          });
+        else if (method === 'fs.remove')
+          value = await this.fileTools.remove(...(args as [string, string?]));
+        else value = await this.fileTools.rename(...(args as [string, string, string?]));
+        // Preserve completed mutations if later code in the same REPL call throws.
+        this.replObservations.push({ name: method, value });
+        this.replObservations = this.replObservations.slice(-2);
+        return value;
+      }
       case 'fs.search':
         return this.workspace.search(...(args as [string, string?]));
       case 'browser.connect':
@@ -958,7 +1029,8 @@ export class Controller {
         return this.browser.screenshot(...(args as [object?]));
       case 'browser.responseBody':
         return this.browser.responseBody(...(args as [string, string?]));
-      case 'browser.verify': {
+      case 'browser.verify':
+      case 'scripts.verify': {
         const [path, expression] = args as [string, string];
         const passed = await this.browser.evaluate(expression);
         if (typeof passed !== 'boolean')

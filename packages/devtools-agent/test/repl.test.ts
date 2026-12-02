@@ -47,6 +47,41 @@ it('returns host exceptions and interrupts a busy loop', async () => {
   );
   await expect(vm.run('while (true) {}', 30)).rejects.toThrow(/interrupted/);
 });
+
+it('exposes page inspection directly without DOM globals or extra result wrappers', async () => {
+  const calls: unknown[] = [];
+  const vm = await runtime(async (method, args) => {
+    calls.push({ method, args });
+    return method === 'bu.state' ? '[42] button "Close"' : { matched_count: 1 };
+  });
+  expect(await vm.run('return await bu.state({max:1000});', 1000)).toBe('[42] button "Close"');
+  expect(await vm.run('return await inspect_element(".dialog-head");', 1000)).toEqual({
+    matched_count: 1,
+  });
+  expect(calls).toEqual([
+    { method: 'bu.state', args: [{ max: 1000 }] },
+    { method: 'inspect_element', args: ['.dialog-head'] },
+  ]);
+});
+
+it('exposes lightweight actions and direct text reads through existing host calls', async () => {
+  const calls: unknown[] = [];
+  const vm = await runtime(async (method, args) => {
+    calls.push({ method, args });
+    return method === 'fs.read_file' ? '{}' : { matched: true, id: 42 };
+  });
+  await vm.run(
+    'const ready=await wait_for_element("input",{state:"enabled"}); await bu.type(ready.id,"hello"); await bu.click(ready.id); await scripts.verify("/workspace/a.user.js","true"); return JSON.parse(await fs.read_file("/workspace/data.json"));',
+    1000,
+  );
+  expect(calls.map((c: any) => c.method)).toEqual([
+    'wait_for_element',
+    'bu.type',
+    'bu.click',
+    'scripts.verify',
+    'fs.read_file',
+  ]);
+});
 it('drains unawaited host calls and chained effects before releasing the operation queue', async () => {
   const calls: unknown[] = [];
   const vm = await runtime(async (method, args) => {

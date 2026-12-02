@@ -11,9 +11,10 @@ import type { ToolResult } from '../protocol/types';
 
 export type HostCall = (method: string, args: unknown[], signal?: AbortSignal) => Promise<unknown>;
 const METHODS = {
+  bu: ['state', 'click', 'type'],
   http: ['request'],
   networks: ['status', 'list', 'get', 'requestBody', 'responseBody', 'getHAR'],
-  fs: ['list', 'read', 'write', 'edit', 'remove', 'rename', 'search'],
+  fs: ['list', 'read', 'read_file', 'read_range', 'write', 'edit', 'remove', 'rename', 'search'],
   browser: [
     'connect',
     'disconnect',
@@ -28,7 +29,7 @@ const METHODS = {
     'responseBody',
     'verify',
   ],
-  scripts: ['list', 'import', 'apply', 'status', 'setEnabled'],
+  scripts: ['list', 'import', 'apply', 'status', 'setEnabled', 'verify'],
 };
 
 /** QuickJS owns generated JavaScript. No generated code is evaluated by the extension's JS engine. */
@@ -97,6 +98,8 @@ export class ReplRuntime {
     const bootstrap =
       `globalThis.state = Object.create(null);\n` +
       `globalThis.sleep = async (ms) => JSON.parse(await __host('runtime.sleep', JSON.stringify([ms])));\n` +
+      `globalThis.inspect_element = async (...args) => JSON.parse(await __host('inspect_element', JSON.stringify(args)));\n` +
+      `globalThis.wait_for_element = async (...args) => JSON.parse(await __host('wait_for_element', JSON.stringify(args)));\n` +
       Object.entries(METHODS)
         .map(
           ([group, methods]) =>

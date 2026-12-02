@@ -30,10 +30,10 @@ export function normalizePath(path: string): string {
     if (part === '..') throw new AgentError('invalid_path', 'Parent traversal is not allowed.');
     parts.push(part);
   }
-  if (!['workspace', 'artifacts', 'docs', 'source'].includes(parts[0]))
+  if (!['workspace', 'artifacts', 'docs', 'source', 'skills'].includes(parts[0]))
     throw new AgentError(
       'invalid_path',
-      'Use /workspace/<name> for script files, for example /workspace/main.user.js. /docs, /source and /artifacts are read-only; /scripts is not a workspace directory.',
+      'Use /workspace/<name> for script files, for example /workspace/main.user.js. /docs, /skills, /source and /artifacts are read-only; /scripts is not a workspace directory.',
     );
   return '/' + parts.join('/');
 }
@@ -73,11 +73,16 @@ export class WorkspaceService {
     const docs = () =>
       Object.entries(API_DOCS).map(([path, content]) => ({
         path,
-        revision: 'docs-v12',
+        revision: 'docs-v17',
         updatedAt: 0,
         size: content.length,
       }));
-    if (prefix === '/docs' || prefix.startsWith('/docs/')) {
+    if (
+      prefix === '/docs' ||
+      prefix.startsWith('/docs/') ||
+      prefix === '/skills' ||
+      prefix.startsWith('/skills/')
+    ) {
       prefix = normalizePath(prefix);
       return docs()
         .filter((file) => file.path.startsWith(prefix))
@@ -134,7 +139,7 @@ export class WorkspaceService {
     options?: { offset?: number; limit?: number },
   ): Promise<FileRecord & { offset?: number; totalLength?: number; truncated?: boolean }> {
     const { file, kind } = await this.loadText(path);
-    if (kind === 'docs') return file;
+    if (kind === 'docs') return options ? this.slice(file, options) : file;
     if (kind === 'artifact' || kind === 'source')
       return this.slice(file, { limit: 32000, ...options });
     return options ? this.slice(file, options) : file;
@@ -157,7 +162,7 @@ export class WorkspaceService {
     }
     if (API_DOCS[path])
       return {
-        file: { path, content: API_DOCS[path], revision: 'docs-v12', updatedAt: 0 },
+        file: { path, content: API_DOCS[path], revision: 'docs-v17', updatedAt: 0 },
         kind: 'docs',
       };
     const result = await this.db.get('files', this.key(path));

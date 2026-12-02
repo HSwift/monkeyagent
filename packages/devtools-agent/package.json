@@ -11,6 +11,7 @@
     "check": "tsc --noEmit",
     "test": "vitest run",
     "test:browser": "playwright test",
+    "test:public-sites": "node --experimental-strip-types scripts/public-site-benchmark.ts",
     "fixture": "node scripts/fixture.mjs"
   },
   "dependencies": {

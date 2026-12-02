@@ -6,6 +6,8 @@ import debugging from '../agent/guides/debugging-workflow.md?raw';
 import http from '../agent/guides/http-api.md?raw';
 import networks from '../agent/guides/networks-api.md?raw';
 import output from '../agent/guides/tool-output.md?raw';
+import repl from '../agent/guides/repl-api.md?raw';
+import { SKILL_FILES } from '../agent/skills';
 
 export const API_DOCS: Record<string, string> = {
   '/docs/agent-guide.md': guide,
@@ -16,4 +18,6 @@ export const API_DOCS: Record<string, string> = {
   '/docs/http-api.md': http,
   '/docs/networks-api.md': networks,
   '/docs/tool-output.md': output,
+  '/docs/repl-api.md': repl,
+  ...SKILL_FILES,
 };

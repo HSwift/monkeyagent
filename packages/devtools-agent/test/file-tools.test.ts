@@ -63,6 +63,39 @@ it('refuses stale writes and admits only one concurrent editor without model-sup
   });
 });
 
+it('shares revision observations between text/range APIs and named file tools without losing conflict checks', async () => {
+  const { tools, workspace } = await setup();
+  const path = '/workspace/data.json';
+  await tools.write({ file_path: path, content: '{"count":1}' });
+  expect(JSON.parse(await tools.readFile(path))).toEqual({ count: 1 });
+  await tools.write({ file_path: path, content: '{"count":2}' });
+  const other = new FileTools(workspace);
+  await other.readRecord(path, { offset: 0, limit: 3 });
+  await other.edit({ file_path: path, old_string: '2', new_string: '3' });
+  await expect(tools.write({ file_path: path, content: 'lost' })).rejects.toMatchObject({
+    code: 'conflict',
+  });
+  await tools.read({ file_path: path });
+  await tools.rename(path, '/workspace/renamed.json');
+  await tools.write({ file_path: '/workspace/renamed.json', content: '{"count":4}' });
+  await tools.remove('/workspace/renamed.json');
+  await expect(workspace.read('/workspace/renamed.json')).rejects.toMatchObject({
+    code: 'not_found',
+  });
+});
+
+it('never silently returns a truncated full-text file and supports legacy explicit revisions', async () => {
+  const { tools, workspace } = await setup();
+  const path = '/workspace/large.txt';
+  const file = await workspace.write(path, 'x'.repeat(64001));
+  await expect(tools.readFile(path)).rejects.toMatchObject({ code: 'size_limit' });
+  await expect(tools.write({ file_path: path, content: 'unread' })).rejects.toMatchObject({
+    code: 'file_not_read',
+  });
+  await tools.write({ file_path: path, content: 'legacy', expectedRevision: file.revision });
+  expect(await tools.readFile(path)).toBe('legacy');
+});
+
 it('scopes glob and regex search, supports contexts/counts/multiline, and distinguishes empty pagination from no match', async () => {
   const { tools } = await setup();
   await tools.write({

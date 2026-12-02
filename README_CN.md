@@ -86,7 +86,7 @@ return await browser.evaluate('document.title');
 pnpm --filter @monkeyagent/devtools-agent exec playwright install chromium
 ```
 
-包级开发说明、工具契约和调试方法见 [DevTools Agent 指南](packages/devtools-agent/README.md)与[设计文档](docs/devtools-agent-design.md)。
+构建使用、架构、接口契约、测试与实验结果统一从[文档索引](docs/README.md)进入；快速开始见 [Agent 包指南](packages/devtools-agent/README.md)。
 
 ## 致谢与许可
 

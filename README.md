@@ -86,7 +86,7 @@ Before running browser tests for the first time, install the test browser:
 pnpm --filter @monkeyagent/devtools-agent exec playwright install chromium
 ```
 
-For package setup, tool contracts, and debugging details, see the [DevTools Agent guide](packages/devtools-agent/README.md) and [design document](docs/devtools-agent-design.md), both currently in Chinese.
+For setup, architecture, API contracts, testing and experiment results, start at the [documentation index](docs/README.md) or the [DevTools Agent package guide](packages/devtools-agent/README.md), both currently in Chinese.
 
 ## Credits and license
 

@@ -91,8 +91,8 @@ test('Files lazily lists docs and artifacts, keeps them read-only, and never exp
     const downloadPromise = page.waitForEvent('download');
     await panel.getByRole('button', { name: 'Download', exact: true }).click();
     const download = await downloadPromise;
-    expect(await readFile((await download.path())!, 'utf8')).toContain(
-      'Userscript development quick start',
+    expect(await readFile((await download.path())!, 'utf8')).toBe(
+      await readFile(new URL('../../src/agent/guides/agent-guide.md', import.meta.url), 'utf8'),
     );
     await rpc(frame, 'files.write', '/workspace/later.txt', 'new file while reading docs');
     await expect(panel.getByRole('button', { name: 'later.txt', exact: true })).toBeVisible();

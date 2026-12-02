@@ -1,8 +1,14 @@
-import { AgentError } from '../protocol/errors';
+import { AgentError, sleep } from '../protocol/errors';
 import type { BrowserEvent } from '../protocol/types';
 import type { WorkspaceService } from '../workspace/service';
 import { PageSources } from './sources';
 import { evaluationExceptionMessage, type EvaluationException } from './evaluate-error';
+import {
+  formatPageState,
+  inspectionExpression,
+  type AXNode,
+  type ElementInspection,
+} from './inspection';
 
 interface EventQuery {
   after?: number;
@@ -39,6 +45,8 @@ export class BrowserSession {
   private mainFrameId?: string;
   private invalidHandles = new Set<string>();
   private handles = new Map<string, string | undefined>();
+  private documentRevision = 0;
+  private observedNodes = new Map<number, number>();
   constructor(
     public tabId: number,
     private workspace: WorkspaceService,
@@ -181,6 +189,272 @@ export class BrowserSession {
   async contexts() {
     await this.ensure();
     return [...this.executionContexts.values()];
+  }
+  async pageState(options: { max?: number } = {}, signal?: AbortSignal) {
+    await this.ensure();
+    signal?.throwIfAborted();
+    const revision = this.documentRevision;
+    const [tree, info] = await Promise.all([
+      // AX can be much larger than public send() results. Only the formatted view leaves the host.
+      this.command('Accessibility.getFullAXTree') as Promise<{ nodes: AXNode[] }>,
+      this.evaluate('({url:location.href,title:document.title})') as Promise<{
+        url: string;
+        title: string;
+      }>,
+    ]);
+    signal?.throwIfAborted();
+    if (revision !== this.documentRevision)
+      throw new AgentError(
+        'context_changed',
+        'Page changed while observing. Call bu.state() again.',
+      );
+    const view = formatPageState(tree.nodes, info, options.max);
+    for (const match of view.matchAll(/^\[(\d+)\]/gm))
+      this.observedNodes.set(Number(match[1]), revision);
+    return view;
+  }
+  async inspectElement(selector: string, signal?: AbortSignal) {
+    await this.ensure();
+    signal?.throwIfAborted();
+    const revision = this.documentRevision;
+    const result = (await this.evaluate(inspectionExpression(selector))) as ElementInspection;
+    signal?.throwIfAborted();
+    if (revision !== this.documentRevision)
+      throw new AgentError(
+        'context_changed',
+        'Page changed while inspecting. Inspect the new page.',
+      );
+    if ('error' in result && result.error === 'invalid_selector')
+      throw new AgentError('invalid_input', result.message);
+    return result;
+  }
+  private async nodeValue(objectId: string, functionDeclaration: string) {
+    const result = (await this.command('Runtime.callFunctionOn', {
+      objectId,
+      functionDeclaration,
+      returnByValue: true,
+      userGesture: true,
+    })) as { result: { value?: any }; exceptionDetails?: EvaluationException };
+    if (result.exceptionDetails)
+      throw new AgentError('page_exception', evaluationExceptionMessage(result.exceptionDetails));
+    return result.result.value;
+  }
+  private async withNode<T>(
+    id: number,
+    signal: AbortSignal | undefined,
+    action: (objectId: string) => Promise<T>,
+  ) {
+    await this.ensure();
+    signal?.throwIfAborted();
+    if (this.observedNodes.get(id) !== this.documentRevision)
+      throw new AgentError(
+        'context_changed',
+        `Element [${id}] was not observed in this document. Call bu.state() or wait_for_element() for a current ID.`,
+      );
+    let objectId: string;
+    try {
+      const resolved = (await this.command('DOM.resolveNode', { backendNodeId: id })) as {
+        object: { objectId?: string };
+      };
+      if (!resolved.object.objectId) throw new Error('Node is unavailable.');
+      objectId = resolved.object.objectId;
+    } catch {
+      throw new AgentError(
+        'context_changed',
+        `Element [${id}] no longer exists. Observe the new element before acting.`,
+      );
+    }
+    try {
+      return await action(objectId);
+    } finally {
+      await this.command('Runtime.releaseObject', { objectId }).catch(() => {});
+    }
+  }
+  async click(id: number, signal?: AbortSignal) {
+    return this.withNode(id, signal, async (objectId) => {
+      const connected = await this.nodeValue(
+        objectId,
+        'function(){return this.isConnected === true;}',
+      );
+      if (!connected)
+        throw new AgentError('context_changed', `Element [${id}] was removed. Observe it again.`);
+      await this.command('DOM.scrollIntoViewIfNeeded', { objectId });
+      const point = await this.nodeValue(
+        objectId,
+        `function(){
+        if (!(this instanceof Element) || !this.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) || this.matches(':disabled,[aria-disabled="true"]') || this.closest('[inert]')) return null;
+        const r=[...this.getClientRects()].find(r=>r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth);
+        if(!r)return null;
+        const x=(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2, y=(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2;
+        let hit=document.elementFromPoint(x,y);
+        while(hit?.shadowRoot){const next=hit.shadowRoot.elementFromPoint(x,y);if(!next||next===hit)break;hit=next;}
+        if(!hit||!(hit===this||this.contains(hit)))return null;
+        return {x,y,tag:this.localName,name:(this.getAttribute('aria-label')||this.textContent||'').trim().slice(0,160)};
+      }`,
+      );
+      if (!point)
+        throw new AgentError(
+          'not_interactable',
+          `Element [${id}] is hidden, disabled, covered or has no clickable area. Inspect its current state.`,
+        );
+      signal?.throwIfAborted();
+      const position = { x: point.x, y: point.y };
+      await this.command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...position });
+      await this.command('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        ...position,
+        button: 'left',
+        clickCount: 1,
+      });
+      await this.command('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        ...position,
+        button: 'left',
+        clickCount: 1,
+      });
+      // Post-action state is best effort: a successful click may navigate or remove the node.
+      const state = await this.nodeValue(
+        objectId,
+        `function(){return this.isConnected?{connected:true,checked:'checked' in this?this.checked:null,disabled:'disabled' in this?this.disabled:null}: {connected:false};}`,
+      ).catch(() => null);
+      return { action: 'click', id, performed: true, tag: point.tag, name: point.name, state };
+    });
+  }
+  async type(id: number, text: string, options: { enter?: boolean } = {}, signal?: AbortSignal) {
+    return this.withNode(id, signal, async (objectId) => {
+      const editable = await this.nodeValue(
+        objectId,
+        `function(){
+        if(!this.isConnected||!this.matches('input:not([type=file]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]),textarea')||this.matches(':disabled,[readonly]')||!this.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;
+        this.focus();return document.activeElement===this;
+      }`,
+      );
+      if (!editable)
+        throw new AgentError(
+          'not_interactable',
+          `Element [${id}] must be a visible editable input or textarea. File inputs, checkboxes and selects are not text fields.`,
+        );
+      signal?.throwIfAborted();
+      await this.command('Input.dispatchKeyEvent', {
+        type: 'keyDown',
+        key: 'a',
+        code: 'KeyA',
+        modifiers: 2,
+        commands: ['selectAll'],
+      });
+      await this.command('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key: 'a',
+        code: 'KeyA',
+        modifiers: 2,
+      });
+      if (text) await this.command('Input.insertText', { text });
+      else {
+        await this.command('Input.dispatchKeyEvent', {
+          type: 'keyDown',
+          key: 'Backspace',
+          code: 'Backspace',
+          windowsVirtualKeyCode: 8,
+        });
+        await this.command('Input.dispatchKeyEvent', {
+          type: 'keyUp',
+          key: 'Backspace',
+          code: 'Backspace',
+          windowsVirtualKeyCode: 8,
+        });
+      }
+      const value = (await this.nodeValue(objectId, 'function(){return this.value;}')) as string;
+      if (value !== text)
+        throw new AgentError(
+          'input_rejected',
+          `Element [${id}] did not retain the requested text. Inspect its value and constraints before retrying.`,
+          { id, value: value.slice(0, 500) },
+        );
+      if (options.enter) {
+        signal?.throwIfAborted();
+        await this.command('Input.dispatchKeyEvent', {
+          type: 'keyDown',
+          key: 'Enter',
+          code: 'Enter',
+          windowsVirtualKeyCode: 13,
+        });
+        await this.command('Input.dispatchKeyEvent', {
+          type: 'keyUp',
+          key: 'Enter',
+          code: 'Enter',
+          windowsVirtualKeyCode: 13,
+        });
+      }
+      return {
+        action: 'type',
+        id,
+        performed: true,
+        value: value.slice(0, 500),
+        value_length: value.length,
+        enter: options.enter ?? false,
+      };
+    });
+  }
+  async waitForElement(
+    selector: string,
+    options: {
+      state?:
+        | 'attached'
+        | 'detached'
+        | 'visible'
+        | 'hidden'
+        | 'enabled'
+        | 'disabled'
+        | 'checked'
+        | 'unchecked';
+      timeout?: number;
+    } = {},
+    signal?: AbortSignal,
+  ) {
+    await this.ensure();
+    const state = options.state ?? 'visible';
+    const deadline = Date.now() + (options.timeout ?? 10) * 1000;
+    do {
+      signal?.throwIfAborted();
+      const revision = this.documentRevision;
+      const status = (await this.evaluate(`(()=>{
+        let el;try{el=document.querySelector(${JSON.stringify(selector)});}catch{return {invalid:true};}
+        const visible=!!el&&el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})&&[...el.getClientRects()].some(r=>r.width>0&&r.height>0);
+        const disabled=!!el&&el.matches(':disabled,[aria-disabled="true"]');
+        const state=${JSON.stringify(state)};
+        const matched=state==='attached'?!!el:state==='detached'?!el:state==='visible'?visible:state==='hidden'?!visible:state==='enabled'?visible&&!disabled:state==='disabled'?!!el&&disabled:state==='checked'?!!el&&el.checked===true:!!el&&el.checked===false;
+        return {matched,exists:!!el};
+      })()`)) as { invalid?: boolean; matched: boolean; exists: boolean };
+      if (status.invalid)
+        throw new AgentError(
+          'invalid_input',
+          `Invalid CSS selector ${JSON.stringify(selector)}. Use wait_for_element(selector,{state:"visible",timeout:10}).`,
+        );
+      signal?.throwIfAborted();
+      if (status.matched && revision === this.documentRevision) {
+        let id: number | null = null;
+        if (status.exists) {
+          const document = (await this.command('DOM.getDocument', { depth: 0 })) as {
+            root: { nodeId: number };
+          };
+          const node = (await this.command('DOM.querySelector', {
+            nodeId: document.root.nodeId,
+            selector,
+          })) as { nodeId: number };
+          if (!node.nodeId) continue; // It changed between readiness and ID lookup.
+          const described = (await this.command('DOM.describeNode', { nodeId: node.nodeId })) as {
+            node: { backendNodeId: number };
+          };
+          id = described.node.backendNodeId;
+          if (revision !== this.documentRevision) continue;
+          this.observedNodes.set(id, revision);
+        }
+        return { matched: true, selector, state, id, timed_out: false };
+      }
+      if (Date.now() >= deadline) break;
+      await sleep(Math.max(0, Math.min(100, deadline - Date.now())), signal);
+    } while (Date.now() <= deadline);
+    return { matched: false, selector, state, id: null, timed_out: true };
   }
   events({ after = 0, methods, limit = 50, tail = false }: EventQuery = {}) {
     const matches = this.buffer.filter(
@@ -368,6 +642,10 @@ export class BrowserSession {
     return `${sessionId ?? 'main'}:${id}`;
   }
   private invalidate(sessionId?: string) {
+    if (!sessionId) {
+      this.documentRevision++;
+      this.observedNodes.clear();
+    }
     for (const [key, context] of this.executionContexts)
       if (context.sessionId === sessionId) this.executionContexts.delete(key);
     for (const [handle, owner] of this.handles)
@@ -481,6 +759,8 @@ export class BrowserSession {
     return event;
   }
   private reset(reason: string) {
+    this.documentRevision++;
+    this.observedNodes.clear();
     this.sources.disconnected();
     this.connected = false;
     this.detachedReason = reason;

@@ -140,7 +140,7 @@ export class FileTools {
       rendered.push(text);
       characters += text.length + 1;
     }
-    this.observed.set(file.path, file.revision);
+    this.observe(file);
     return {
       file_path: file.path,
       revision: file.revision,
@@ -160,7 +160,26 @@ export class FileTools {
         : {}),
     };
   }
-  private async current(path: string): Promise<FileRecord> {
+  observe(file: Pick<FileRecord, 'path' | 'revision'>) {
+    this.observed.set(file.path, file.revision);
+  }
+  async readRecord(path: string, options?: { offset?: number; limit?: number }) {
+    const file = await this.workspace.read(path, options);
+    this.observe(file);
+    return file;
+  }
+  async readFile(path: string) {
+    // Full text is explicit and bounded; JSON.parse must never receive a silent prefix.
+    const file = await this.workspace.read(path, { offset: 0, limit: 64000 });
+    if (file.content.length > 64000 || file.truncated)
+      throw new AgentError(
+        'size_limit',
+        'fs.read_file(path) is limited to 64000 characters. Use fs.read_range(path,{offset,limit}) for larger text.',
+      );
+    this.observe(file);
+    return file.content;
+  }
+  private async current(path: string, expectedRevision?: string): Promise<FileRecord> {
     path = normalizePath(path);
     if (path === '/artifacts' || path.startsWith('/artifacts/'))
       throw new AgentError(
@@ -173,7 +192,7 @@ export class FileTools {
         'Page sources are read-only. Copy source to /workspace/ before editing.',
       );
     const file = await this.workspace.read(path);
-    const revision = this.observed.get(file.path);
+    const revision = expectedRevision ?? this.observed.get(file.path);
     if (!revision)
       throw new AgentError(
         'file_not_read',
@@ -186,16 +205,20 @@ export class FileTools {
       );
     return file;
   }
-  async write(input: { file_path: string; content: string }) {
+  async write(input: { file_path: string; content: string; expectedRevision?: string }) {
     const path = normalizePath(input.file_path);
     let revision: string | undefined;
     try {
-      revision = (await this.current(path)).revision;
+      revision = (await this.current(path, input.expectedRevision)).revision;
     } catch (error) {
       if (!(error instanceof AgentError && error.code === 'not_found')) throw error;
     }
-    const file = await this.workspace.write(path, input.content, revision);
-    this.observed.set(file.path, file.revision);
+    const file = await this.workspace.write(
+      path,
+      input.content,
+      input.expectedRevision ?? revision,
+    );
+    this.observe(file);
     return fileSummary(file);
   }
   async edit(input: {
@@ -203,13 +226,14 @@ export class FileTools {
     old_string: string;
     new_string: string;
     replace_all?: boolean;
+    expectedRevision?: string;
   }) {
     if (!input.old_string || input.old_string === input.new_string)
       throw new AgentError(
         'invalid_input',
         'old_string must be nonempty and different from new_string.',
       );
-    const file = await this.current(input.file_path);
+    const file = await this.current(input.file_path, input.expectedRevision);
     const pieces = file.content.split(input.old_string);
     const matches = pieces.length - 1;
     if (!matches)
@@ -226,8 +250,21 @@ export class FileTools {
       ? pieces.join(input.new_string)
       : file.content.replace(input.old_string, () => input.new_string);
     const edited = await this.workspace.write(file.path, content, file.revision);
-    this.observed.set(edited.path, edited.revision);
+    this.observe(edited);
     return { ...fileSummary(edited), replacements: input.replace_all ? matches : 1 };
+  }
+  async remove(path: string, expectedRevision?: string) {
+    const file = await this.current(path, expectedRevision);
+    const result = await this.workspace.remove(file.path, file.revision);
+    this.observed.delete(file.path);
+    return result;
+  }
+  async rename(path: string, to: string, expectedRevision?: string) {
+    const file = await this.current(path, expectedRevision);
+    const renamed = await this.workspace.rename(file.path, to, file.revision);
+    this.observed.delete(file.path);
+    this.observe(renamed);
+    return fileSummary(renamed);
   }
   private async candidates(path = '/workspace') {
     const root = normalizePath(path).replace(/\/$/, '');

@@ -175,6 +175,8 @@ export interface ToolResult {
   artifacts?: ArtifactRef[];
   truncated?: boolean;
   warnings?: { code: string; message: string; path: string }[];
+  /** Bounded page views explicitly requested by REPL helpers, independent of the final return. */
+  observations?: { name: string; value: unknown }[];
 }
 export type PortRequest = { type: 'request'; id: string; method: string; args: unknown[] };
 export type PortResponse = {

@@ -25,3 +25,35 @@ it('leaves native CDP parameters to the browser and never strips or rewrites the
   expect(params).toEqual(before);
   expect(() => validateHostCall('browser.send', ['Page.navigate'])).not.toThrow();
 });
+
+it('validates the bounded page inspection helpers', () => {
+  expect(() => validateHostCall('bu.state', [])).not.toThrow();
+  expect(() => validateHostCall('bu.state', [{ max: 3000 }])).not.toThrow();
+  expect(() => validateHostCall('bu.state', [{ max: 0 }])).toThrow('bu.state');
+  expect(() => validateHostCall('bu.state', [{ max: 12001 }])).toThrow();
+  expect(() => validateHostCall('bu.state', [{ scope: 'body' }])).toThrow();
+  expect(() => validateHostCall('inspect_element', ['.dialog-head'])).not.toThrow();
+  expect(() => validateHostCall('inspect_element', ['  '])).toThrow();
+  expect(() => validateHostCall('inspect_element', ['.modal', { all: true }])).toThrow();
+});
+
+it('provides local signatures for common mistakes and accepts revision-free file actions', () => {
+  expect(() => validateHostCall('fs.edit', ['/workspace/a.js', 'old', 'new'])).not.toThrow();
+  expect(() => validateHostCall('fs.rename', ['/workspace/a.js', '/workspace/b.js'])).not.toThrow();
+  expect(() => validateHostCall('fs.read_file', ['/workspace/data.json'])).not.toThrow();
+  expect(() => validateHostCall('fs.write', ['/workspace/a.js', 'x', { revision: 'v1' }])).toThrow(
+    'revision STRING',
+  );
+  expect(() => validateHostCall('browser.evaluate', ['1', { timeout: 1000 }])).toThrow(
+    'outer repl tool',
+  );
+  expect(() => validateHostCall('bu.click', [5])).not.toThrow();
+  expect(() => validateHostCall('bu.type', [5, '', { enter: false }])).not.toThrow();
+  expect(() => validateHostCall('bu.click', ['#button'])).toThrow('numeric element ID');
+  expect(() =>
+    validateHostCall('wait_for_element', ['#button', { state: 'enabled', timeout: 0 }]),
+  ).not.toThrow();
+  expect(() =>
+    validateHostCall('wait_for_element', ['#button', { state: 'enabled', timeoutMs: 1000 }]),
+  ).toThrow('timeout is seconds');
+});

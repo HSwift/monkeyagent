@@ -99,7 +99,7 @@ export function createTools(options: {
 }) {
   const files = options.fileTools ?? new FileTools(options.workspace);
   const filePath = string.describe(
-    'Absolute virtual file path. Editable scripts belong under /workspace/, e.g. /workspace/main.user.js. Loaded page sources are read-only under /source; discover their paths with Glob. Guides are under /docs/.',
+    'Absolute virtual file path. Editable scripts belong under /workspace/, e.g. /workspace/main.user.js. Loaded page sources are read-only under /source; discover their paths with Glob. Guides are under /docs/; task skills are under /skills/.',
   );
   const contextLines = z.number().int().min(0).max(200).optional();
   async function runRepl(
@@ -134,7 +134,9 @@ export function createTools(options: {
     try {
       signal?.throwIfAborted();
       const content = JSON.stringify(value ?? null);
-      return fileSummary(await options.workspace.write(outputPath, content));
+      const saved = await options.workspace.write(outputPath, content);
+      files.observe(saved);
+      return fileSummary(saved);
     } catch (error) {
       const data = errorData(error);
       throw new AgentError(data.code, `REPL completed, but saving output failed. ${data.message}`, {
@@ -148,7 +150,7 @@ export function createTools(options: {
   return {
     Read: tool({
       description:
-        'Read a text file with line numbers. offset is a 1-based LINE number; limit counts lines (default 2000), not characters. Lines above 2000 characters are shortened. Read existing files before Write/Edit. Do not include displayed line-number prefixes in Edit.old_string. Start development tasks by reading /docs/agent-guide.md.',
+        'Read a text file with line numbers. offset is a 1-based LINE number; limit counts lines (default 2000), not characters. Lines above 2000 characters are shortened. Read existing files before Write/Edit. Do not include displayed line-number prefixes in Edit.old_string. See /docs/agent-guide.md for file contracts.',
       inputSchema: z.strictObject({
         file_path: filePath,
         offset: z.number().int().min(1).optional(),
@@ -242,7 +244,7 @@ export function createTools(options: {
     }),
     repl: tool({
       description:
-        'Run JavaScript with await and explicit return. Optional output_file saves the final return value as JSON to a NEW /workspace/ file and returns only file metadata; functions and state are unchanged. Existing paths are rejected before execution when possible. An error with details.replCompleted:true means code ran but output saving failed: do not rerun mutations. Without output_file, final JSON above 8 KiB UTF-8 is saved under /artifacts/ with a 2 KiB head/tail preview, artifact.path/size and truncated:true. Use Read/Grep or fs.read with limit:2000 to recover output; never rerun code for omitted content. See /docs/tool-output.md. Call fs, http, networks, browser, scripts DIRECTLY (never __hosts__). http.request(absoluteHttpUrl, options?) makes extension-origin HTTP using granted host permissions; it returns plain status/ok/headers/body/base64Encoded data, with credentials omitted by default. HTTP errors resolve with ok:false; network/limits/timeouts reject. See /docs/http-api.md for request, response, concurrency and cancellation limits. networks.list/get/requestBody/responseBody/getHAR reuse the existing F12 Network log and native body reader automatically, without start/connect or changing recording; see /docs/networks-api.md. Use state across calls and await sleep(ms) for delays. No setTimeout/setInterval, shell, Node, global fetch, DOM or chrome globals in this interpreter; DOM and page timers belong inside browser.evaluate(expression). Use browser.navigate(url) for navigation and browser.reload() after installation. Read /docs/agent-guide.md before the first development operation.',
+        'Run JavaScript with await and explicit return. Read the matching task skill under /skills before using its workflow; /docs/repl-api.md explains value shapes and persistence. bu.state/inspect_element display page views; bu.click/type and wait_for_element display action/readiness results. Use state for reusable data, and browser.evaluate with a page expression string. fs.read_file returns text; fs.read_range and legacy fs.read return records with .content. File mutations share observed revisions with named tools. Completed fs mutations retain receipts even if later code fails. Optional output_file saves only the final return value as JSON to a NEW /workspace/ file; code runs once and existing paths are rejected before execution when possible. Saving failure with details.replCompleted:true means code already ran: inspect state/files before retrying. Without output_file, final JSON above 8 KiB UTF-8 is saved under /artifacts/ with a 2 KiB preview and artifact reference; read the artifact rather than rerunning code. Call fs/http/networks/browser/scripts directly, never __hosts__. http.request returns plain status/ok/headers/body data, not a native Response; see /docs/http-api.md. networks uses the real existing F12 Network log without start/connect; see /docs/networks-api.md. No shell, Node, DOM, chrome, global fetch or page timers in this interpreter. Detailed parameters and limits are under /docs.',
       inputSchema: z.strictObject({
         code: string.max(200000),
         timeout: z
