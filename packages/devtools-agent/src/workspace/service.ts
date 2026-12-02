@@ -50,7 +50,13 @@ export class WorkspaceService {
     const id = siteWorkspaceId(targetUrl);
     const tx = db.transaction('workspaces', 'readwrite');
     if (!(await tx.store.get(id)))
-      await tx.store.put({ id, site: siteKey(targetUrl), updatedAt: Date.now(), bindings: {} });
+      await tx.store.put({
+        id,
+        site: siteKey(targetUrl),
+        generation: crypto.randomUUID(),
+        updatedAt: Date.now(),
+        bindings: {},
+      });
     await tx.done;
     return new WorkspaceService(db, id);
   }

@@ -21,7 +21,12 @@ import { validateHostCall } from '../repl/contracts';
 import { ScriptService, installedSummary } from '../scripts/service';
 import { openAgentDB, type AgentDB } from '../workspace/database';
 import { WorkspaceService, fileSummary } from '../workspace/service';
-import { acquireSessionLease } from '../workspace/lease';
+import {
+  acquireCleanupLease,
+  acquireSessionLease,
+  acquireWorkspaceLease,
+} from '../workspace/lease';
+import { clearWorkspace, deleteSession } from '../workspace/cleanup';
 import { DEFAULT_SESSION_TITLE, SessionService } from '../workspace/session';
 import { siteWorkspaceId } from '../workspace/site';
 import { createModel, loadSettings, saveSettings, checkConnection } from '../model/settings';
@@ -47,6 +52,19 @@ import type {
 } from '../protocol/types';
 
 const ACTIVE = new Set(['generating', 'executing', 'stopping']);
+const MUTATIONS = new Set([
+  'chat.start',
+  'chat.queue',
+  'repl.run',
+  'files.write',
+  'files.rename',
+  'files.remove',
+  'scripts.import',
+  'scripts.apply',
+  'scripts.restore',
+  'scripts.setEnabled',
+  'browser.connect',
+]);
 export class Controller {
   private db!: AgentDB;
   workspace!: WorkspaceService;
@@ -73,8 +91,12 @@ export class Controller {
   private streamTask?: Promise<void>;
   private error?: string;
   private releaseSession?: () => void;
+  private releaseWorkspace?: () => void;
+  private resetting = false;
+  private mutations = new Set<Promise<unknown>>();
   private siteChanges: Promise<void> = Promise.resolve();
   private updates?: BroadcastChannel;
+  private initialized!: Promise<void>;
   private disposed = false;
   private onTabUpdated = (id: number, change: chrome.tabs.OnUpdatedInfo) => {
     if (id === this.tabId && change.url) void this.syncTarget(change.url).catch(() => {});
@@ -86,17 +108,45 @@ export class Controller {
     private beforeAttach: () => Promise<void> = async () => {},
   ) {}
   async init() {
+    this.updates = new BroadcastChannel('monkeyagent:workspace-changes');
+    this.updates.onmessage = ({ data }) => {
+      void this.initialized
+        .then(async () => {
+          if (this.disposed) return;
+          if (data === this.workspace.id) this.publish();
+          else if (data?.type === 'workspace-reset' && data.workspaceId === this.workspace.id) {
+            // A controller still initializing may receive the request after cleanup finished.
+            if ((await this.workspace.metadata()).generation !== data.generation) return;
+            await this.resetWorkspace(data.workspaceId, false);
+          }
+        })
+        .catch((error) => {
+          this.error = errorData(error).message;
+          this.publish();
+        });
+    };
+    this.initialized = this.initialize();
+    try {
+      await this.initialized;
+    } catch (error) {
+      this.updates.close();
+      this.releaseSession?.();
+      this.releaseWorkspace?.();
+      this.db?.close();
+      throw error;
+    }
+    return this;
+  }
+  private async initialize() {
     this.db = await openAgentDB();
+    this.releaseWorkspace = await acquireWorkspaceLease(
+      siteWorkspaceId(this.targetUrl || 'about:blank'),
+    );
     this.workspace = await WorkspaceService.create(this.db, this.targetUrl || 'about:blank');
     await this.restoreSession();
     this.browser = this.createBrowser();
     await this.loadSession();
-    this.updates = new BroadcastChannel('monkeyagent:workspace-changes');
-    this.updates.onmessage = ({ data }) => {
-      if (data === this.workspace.id) this.publish();
-    };
     chrome.tabs.onUpdated?.addListener(this.onTabUpdated);
-    return this;
   }
   private async restoreSession() {
     const [history, workspace, tabs] = await Promise.all([
@@ -147,10 +197,13 @@ export class Controller {
         this.stop();
         await this.streamTask;
         await this.queue.onIdle();
+        await Promise.allSettled([...this.mutations]);
         this.workspace.changed = () => {};
         await this.browser.dispose();
         this.releaseSession?.();
+        this.releaseWorkspace?.();
         this.targetUrl = url;
+        this.releaseWorkspace = await acquireWorkspaceLease(siteWorkspaceId(url));
         this.workspace = await WorkspaceService.create(this.db, url);
         await this.restoreSession();
         this.browser = this.createBrowser();
@@ -181,8 +234,10 @@ export class Controller {
     await this.streamTask;
     await this.queue.onIdle();
     await this.siteChanges;
+    await Promise.allSettled([...this.mutations]);
     await this.browser.dispose();
     this.releaseSession?.();
+    this.releaseWorkspace?.();
     this.db.close();
   }
   private createBrowser() {
@@ -227,6 +282,8 @@ export class Controller {
     if (this.messages.some((message, index) => message !== storedMessages[index]))
       await this.persistMessages();
     this.conversationId = (await this.session.metadata()).conversationId ?? this.session.id;
+    this.chunks = [];
+    this.activeStream = undefined;
     this.run = (await this.db.getAllFromIndex('runs', 'sessionId', this.session.id))
       .filter((run) => (run.conversationId ?? run.sessionId) === this.conversationId)
       .sort((a, b) => b.startedAt - a.startedAt)[0];
@@ -256,18 +313,23 @@ export class Controller {
   }
   async snapshot(): Promise<Snapshot> {
     for (;;) {
-      await this.siteChanges;
+      const transition = this.siteChanges;
+      await transition;
       const workspace = this.workspace;
       const session = this.session;
-      const [metadata, current, files, history, operations] = await Promise.all([
+      const values = await Promise.all([
         workspace.metadata(),
         session.metadata(),
         workspace.allFiles(),
         SessionService.list(this.db, workspace.id),
         this.db.getAllFromIndex('operations', 'sessionId', session.id),
-      ]);
+      ]).catch((error) => {
+        if (transition !== this.siteChanges) return undefined;
+        throw error;
+      });
       // Navigation or a session switch may have happened while reading IndexedDB.
-      if (workspace !== this.workspace || session !== this.session) continue;
+      if (!values || transition !== this.siteChanges) continue;
+      const [metadata, current, files, history, operations] = values;
       return {
         workspace: metadata,
         session: current,
@@ -303,23 +365,15 @@ export class Controller {
     }, 100);
   }
   async dispatch(method: string, args: unknown[]): Promise<unknown> {
+    if (this.resetting && method !== 'stop' && method !== 'snapshot')
+      throw new AgentError('busy', 'Site data is being cleared. Wait for the workspace to reopen.');
     const requestSignal = this.toolsAbort.signal;
     if (method !== 'stop') {
       await this.siteChanges;
       const target = await chrome.tabs.get(this.tabId);
       if (target.url) await this.syncTarget(target.url);
     }
-    if (
-      [
-        'chat.start',
-        'repl.run',
-        'scripts.import',
-        'scripts.apply',
-        'scripts.setEnabled',
-        'browser.connect',
-      ].includes(method)
-    )
-      requestSignal.throwIfAborted();
+    if (MUTATIONS.has(method)) requestSignal.throwIfAborted();
     if (
       this.clearing &&
       [
@@ -330,6 +384,8 @@ export class Controller {
         'session.new',
         'session.open',
         'workspace.open',
+        'session.delete',
+        'workspace.clear',
         'repl.run',
         'scripts.import',
         'scripts.apply',
@@ -338,6 +394,16 @@ export class Controller {
       ].includes(method)
     )
       throw new AgentError('busy', 'Wait for the conversation context to finish clearing.');
+    const task = this.dispatchCurrent(method, args);
+    if (!MUTATIONS.has(method)) return task;
+    this.mutations.add(task);
+    try {
+      return await task;
+    } finally {
+      this.mutations.delete(task);
+    }
+  }
+  private async dispatchCurrent(method: string, args: unknown[]): Promise<unknown> {
     // Explicit surface, never index arbitrary properties on privileged services.
     switch (method) {
       case 'snapshot':
@@ -451,6 +517,15 @@ export class Controller {
       case 'session.open':
       case 'workspace.open':
         return this.switchSession(args[0] as string);
+      case 'session.delete':
+        if (typeof args[0] !== 'string')
+          throw new AgentError('invalid_input', 'Session ID required.');
+        return this.removeSession(args[0]);
+      case 'workspace.clear':
+        if (typeof args[0] !== 'string')
+          throw new AgentError('invalid_input', 'The current workspace ID is required.');
+        await this.resetWorkspace(args[0], true);
+        return this.snapshot();
       case 'artifact.get': {
         const ref = await this.db.get('artifacts', args[0] as string);
         if (ref?.workspaceId !== this.workspace.id)
@@ -529,6 +604,126 @@ export class Controller {
     this.activeStream = undefined;
     this.error = undefined;
     this.notifyWorkspace();
+  }
+  private async removeSession(id: string) {
+    const change = this.siteChanges.then(async () => {
+      await this.clearing;
+      const session = await new SessionService(this.db, id).metadata();
+      if (session.workspaceId !== this.workspace.id)
+        throw new AgentError('site_scope', 'Session belongs to a different site.');
+      const current = id === this.session.id;
+      const release = current ? undefined : await acquireSessionLease(id);
+      try {
+        if (current) {
+          this.stop();
+          await this.streamTask;
+          await this.queue.onIdle();
+          await Promise.allSettled([...this.mutations]);
+        }
+        await deleteSession(this.db, this.workspace.id, id);
+        if (current) {
+          this.releaseSession?.();
+          this.session = await SessionService.create(
+            this.db,
+            this.workspace.id,
+            this.targetUrl,
+            this.tabId,
+          );
+          this.releaseSession = await acquireSessionLease(this.session.id);
+          await this.session.activate(this.targetUrl, this.tabId);
+          await this.browser.dispose();
+          this.browser = this.createBrowser();
+          await this.loadSession();
+        }
+        this.error = undefined;
+        this.notifyWorkspace();
+      } finally {
+        release?.();
+      }
+    });
+    this.siteChanges = change.catch(() => {});
+    await change;
+    return this.snapshot();
+  }
+  private async resetWorkspace(workspaceId: string, clear: boolean) {
+    if (workspaceId !== this.workspace.id)
+      throw new AgentError('site_scope', 'The site changed. Open the clear-data dialog again.');
+    // Do not mark this window as resetting until it wins initiation. A losing request
+    // must still handle the winner's broadcast and release its shared workspace lease.
+    const releaseCleanup = clear ? await acquireCleanupLease(workspaceId) : undefined;
+    if (this.resetting) {
+      releaseCleanup?.();
+      if (clear) throw new AgentError('busy', 'Site data is already being cleared.');
+      return;
+    }
+    this.resetting = true;
+    this.stop();
+    const change = this.siteChanges
+      .then(async () => {
+        if (workspaceId !== this.workspace.id)
+          throw new AgentError('site_scope', 'The site changed. Open the clear-data dialog again.');
+        await this.clearing;
+        const abort = new AbortController();
+        const timeout = setTimeout(
+          () =>
+            abort.abort(
+              new AgentError(
+                'busy',
+                'Another Agent window did not stop. Try again after closing it.',
+              ),
+            ),
+          15000,
+        );
+        // Queue the exclusive lock BEFORE asking peers to release/reacquire their shared leases.
+        // New and returning controllers then wait behind cleanup, rather than writing stale data.
+        const exclusive = clear
+          ? acquireWorkspaceLease(workspaceId, 'exclusive', abort.signal)
+          : undefined;
+        void exclusive?.catch(() => {});
+        if (clear)
+          this.updates?.postMessage({
+            type: 'workspace-reset',
+            workspaceId,
+            generation: (await this.workspace.metadata()).generation,
+          });
+        let releaseExclusive: (() => void) | undefined;
+        try {
+          await this.streamTask;
+          await this.queue.onIdle();
+          await Promise.allSettled([...this.mutations]);
+          this.workspace.changed = () => {};
+          await this.browser.dispose();
+          this.networks.dispose();
+          this.releaseSession?.();
+          this.releaseSession = undefined;
+          this.releaseWorkspace?.();
+          this.releaseWorkspace = undefined;
+          if (exclusive) {
+            releaseExclusive = await exclusive;
+            await clearWorkspace(this.db, workspaceId);
+          }
+        } finally {
+          clearTimeout(timeout);
+          abort.abort();
+          releaseExclusive?.();
+          if (!this.disposed) {
+            this.releaseWorkspace = await acquireWorkspaceLease(workspaceId);
+            this.workspace = await WorkspaceService.create(this.db, this.targetUrl);
+            await this.restoreSession();
+            this.browser = this.createBrowser();
+            this.networks = new DevtoolsNetworks();
+            await this.loadSession();
+            this.error = undefined;
+            this.notifyWorkspace();
+          }
+        }
+      })
+      .finally(() => {
+        this.resetting = false;
+        releaseCleanup?.();
+      });
+    this.siteChanges = change.catch(() => {});
+    return change;
   }
   private async start(messages: UIMessage[]) {
     messages = normalizeMessageIds(messages);

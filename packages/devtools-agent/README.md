@@ -46,6 +46,8 @@ pnpm --filter @monkeyagent/devtools-agent fixture
 
 Files 的 New file 弹窗可创建文件或上传 UTF-8 文本（最多 2 MiB 文件字节），同名时需更换路径。Changes 的 Restore to editor 只恢复草稿，仍需显式安装。Debug 提供手动 REPL 和运行证据。人工草稿与并发修订独立处理，Enter 发送、Shift Enter 换行，Ctrl/⌘ + `.` 停止执行。
 
+Session history 中每条会话旁的删除按钮可删除该会话；删除当前会话会停止任务并打开空会话，共享文件保留。更多操作中的 **Clear site data** 清除确认框所示站点的全部 Agent 会话、文件、工件、运行记录和脚本绑定，并停止同站其他 Agent 窗口中的任务。已安装的油猴脚本及版本、模型配置、其他站点和网页自身数据保留。
+
 模型设置支持图片能力及自动压缩阈值。会话恢复、跨站切换、Clear context 和存储规则见[架构](../../docs/devtools-agent-design.md)。
 
 ## 检查和调试

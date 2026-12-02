@@ -15,6 +15,7 @@ import {
   ChevronDown,
   AlertCircle,
   RotateCcw,
+  Trash2,
 } from 'lucide-react';
 import { Button, IconButton, Modal, Scroller, Tooltip } from '../components/ui';
 import { Conversation, ChatMessage } from '../components/conversation';
@@ -28,6 +29,8 @@ const WorkspacePane = lazy(() =>
 );
 
 type Attachment = { path: string; content: string; selection: string };
+type DataAction =
+  { kind: 'session'; id: string; title: string } | { kind: 'site'; id: string; site: string };
 const DRAWERS: { view: WorkspaceView; label: string }[] = [
   { view: 'files', label: 'Files' },
   { view: 'changes', label: 'Changes' },
@@ -52,6 +55,9 @@ export function App({ client }: { client: ControllerClient }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [dataAction, setDataAction] = useState<DataAction>();
+  const [dataBusy, setDataBusy] = useState(false);
+  const [dataError, setDataError] = useState('');
   const [model, setModel] = useState('Configure model');
   const [selectedFile, setSelectedFile] = useState<{
     workspaceId: string | undefined;
@@ -90,6 +96,12 @@ export function App({ client }: { client: ControllerClient }) {
     setError('');
     setClearOpen(false);
   }, [snapshot?.session.id]);
+  useEffect(() => {
+    setDrawerOpen(false);
+    setSelectedFile(undefined);
+    setDataAction(undefined);
+    setHistoryOpen(false);
+  }, [snapshot?.workspace.id, snapshot?.workspace.generation]);
   useEffect(() => {
     const stop = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key === '.') {
@@ -145,6 +157,28 @@ export function App({ client }: { client: ControllerClient }) {
       setClearing(false);
     }
   }
+  function confirmDataAction(action: DataAction) {
+    setDataError('');
+    setDataAction(action);
+  }
+  async function deleteData() {
+    if (!dataAction) return;
+    setDataBusy(true);
+    setDataError('');
+    try {
+      const value = await client.call<Snapshot>(
+        dataAction.kind === 'session' ? 'session.delete' : 'workspace.clear',
+        dataAction.id,
+      );
+      setSnapshot(value);
+      setError('');
+      setDataAction(undefined);
+    } catch (error) {
+      setDataError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDataBusy(false);
+    }
+  }
   function openFile(path: string) {
     setSelectedPath(path);
     openDrawer('files');
@@ -188,7 +222,7 @@ export function App({ client }: { client: ControllerClient }) {
               )}
             <IconButton
               label="New session"
-              disabled={clearing || (!!snapshot && running(snapshot))}
+              disabled={clearing || dataBusy || (!!snapshot && running(snapshot))}
               onClick={() => void newSession().catch(report)}
             >
               <SquarePen size={17} />
@@ -230,9 +264,26 @@ export function App({ client }: { client: ControllerClient }) {
                     Model settings
                   </DropdownMenu.Item>
                   <DropdownMenu.Separator />
-                  <DropdownMenu.Item disabled={clearing} onSelect={() => setClearOpen(true)}>
+                  <DropdownMenu.Item
+                    disabled={clearing || dataBusy}
+                    onSelect={() => setClearOpen(true)}
+                  >
                     <RotateCcw size={15} />
                     Clear context
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    disabled={!snapshot || clearing || dataBusy}
+                    onSelect={() =>
+                      snapshot &&
+                      confirmDataAction({
+                        kind: 'site',
+                        id: snapshot.workspace.id,
+                        site: snapshot.workspace.site,
+                      })
+                    }
+                  >
+                    <Trash2 size={15} />
+                    Clear site data
                   </DropdownMenu.Item>
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
@@ -288,7 +339,7 @@ export function App({ client }: { client: ControllerClient }) {
             >
               <Suspense fallback={<div className="loading-app">Opening…</div>}>
                 <WorkspacePane
-                  key={snapshot.workspace.id}
+                  key={`${snapshot.workspace.id}:${snapshot.workspace.generation ?? ''}`}
                   client={client}
                   snapshot={snapshot}
                   selectedPath={selectedPath}
@@ -353,27 +404,70 @@ export function App({ client }: { client: ControllerClient }) {
         >
           <Scroller className="history-list">
             {snapshot?.history.map((session) => (
-              <button
+              <div
                 key={session.id}
-                className={`history-item ${session.id === snapshot.session.id ? 'selected' : ''}`}
-                disabled={clearing || running(snapshot)}
-                onClick={() =>
-                  void client
-                    .call<Snapshot>('session.open', session.id)
-                    .then((value) => {
-                      setSnapshot(value);
-                      setAttachment(undefined);
-                      setHistoryOpen(false);
-                    })
-                    .catch(report)
-                }
+                className={`history-entry ${session.id === snapshot.session.id ? 'selected' : ''}`}
               >
-                <strong>{session.title}</strong>
-                <span>{session.targetUrl}</span>
-                <time>{new Date(session.updatedAt).toLocaleString('en-US')}</time>
-              </button>
+                <button
+                  className="history-item"
+                  disabled={clearing || dataBusy || running(snapshot)}
+                  onClick={() =>
+                    void client
+                      .call<Snapshot>('session.open', session.id)
+                      .then((value) => {
+                        setSnapshot(value);
+                        setAttachment(undefined);
+                        setHistoryOpen(false);
+                      })
+                      .catch(report)
+                  }
+                >
+                  <strong>{session.title}</strong>
+                  <span>{session.targetUrl}</span>
+                  <time>{new Date(session.updatedAt).toLocaleString('en-US')}</time>
+                </button>
+                <IconButton
+                  label={`Delete session: ${session.title}`}
+                  disabled={clearing || dataBusy}
+                  onClick={() =>
+                    confirmDataAction({ kind: 'session', id: session.id, title: session.title })
+                  }
+                >
+                  <Trash2 size={15} />
+                </IconButton>
+              </div>
             ))}
           </Scroller>
+        </Modal>
+        <Modal
+          open={!!dataAction}
+          onOpenChange={(open) => {
+            if (!open && !dataBusy) setDataAction(undefined);
+          }}
+          title={dataAction?.kind === 'site' ? 'Clear site Agent data' : 'Delete session'}
+          description={
+            dataAction?.kind === 'site'
+              ? `Delete all Agent sessions, messages, files, artifacts, run records and script bindings for ${dataAction.site}, including its subdomains. Stop tasks in all Agent windows for this site. Installed Monkey scripts and their versions, model settings, other sites, and website cookies/storage are kept. This cannot be undone.`
+              : `Delete “${dataAction?.kind === 'session' ? dataAction.title : ''}”, its messages, artifacts and run records. A task running in this session will be stopped. Shared workspace files and installed Monkey scripts are kept. This cannot be undone.`
+          }
+        >
+          {dataError && (
+            <div className="error-banner" role="alert">
+              {dataError}
+            </div>
+          )}
+          <div className="form-actions">
+            <Button disabled={dataBusy} onClick={() => setDataAction(undefined)}>
+              Cancel
+            </Button>
+            <Button variant="danger" disabled={dataBusy} onClick={() => void deleteData()}>
+              {dataBusy
+                ? 'Deleting…'
+                : dataAction?.kind === 'site'
+                  ? 'Clear site data'
+                  : 'Delete session'}
+            </Button>
+          </div>
         </Modal>
       </div>
     </Tooltip.Provider>

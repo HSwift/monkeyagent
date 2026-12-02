@@ -32,6 +32,7 @@ const VIEW_LABELS: Record<WorkspaceView, string> = {
   debug: 'Debug',
 };
 const editorDrafts = new Map<string, { draft: string; base: FileRecord; conflict?: FileRecord }>();
+const draftGenerations = new Map<string, string | undefined>();
 export function WorkspacePane({
   client,
   snapshot,
@@ -55,6 +56,10 @@ export function WorkspacePane({
   attach: (value: Attachment) => void;
   report: (error: unknown) => void;
 }) {
+  const { id, generation } = snapshot.workspace;
+  if (draftGenerations.has(id) && draftGenerations.get(id) !== generation)
+    for (const key of editorDrafts.keys()) if (key.startsWith(`${id}:/`)) editorDrafts.delete(key);
+  draftGenerations.set(id, generation);
   const [dialog, setDialog] = useState<'new' | 'rename' | 'delete' | 'import' | null>(null);
   const [path, setPath] = useState('/workspace/main.user.js');
   const [upload, setUpload] = useState<File | null>(null);

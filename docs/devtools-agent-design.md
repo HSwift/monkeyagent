@@ -1,6 +1,6 @@
 # DevTools Agent 当前架构
 
-维护日期：2026-12-02。本文解释已经实现的模块与运行语义；构建/加载见[包 README](../packages/devtools-agent/README.md)，精确参数见[运行时文档索引](README.md#agent-运行时文档)，后续候选项见[能力状态](agent-browser-helpers-plan.md)。
+维护日期：2026-12-03。本文解释已经实现的模块与运行语义；构建/加载见[包 README](../packages/devtools-agent/README.md)，精确参数见[运行时文档索引](README.md#agent-运行时文档)，后续候选项见[能力状态](agent-browser-helpers-plan.md)。
 
 ## 模块边界
 
@@ -83,6 +83,10 @@ IndexedDB 保存 workspaces、sessions、files、conversations、runs、operatio
 | 同 session 多窗口 | Web Locks 保证执行独占；快速重开等待旧窗口释放 |
 | Clear context | 停止并清除本段消息、队列、REPL 临时状态与摘要，保留文件/绑定/模型设置 |
 | New session | 创建独立对话，继续使用本站共享文件 |
+| Delete session | 从历史列表确认删除会话、消息、运行/操作记录及该会话工件；保留共享文件与脚本绑定。删除当前会话时先停止任务，再创建空会话；被其他窗口占用的会话需先关闭对应窗口 |
+| Clear site data | 从更多操作确认清理本站全部 Agent 数据；停止同站所有 Agent 窗口任务，清除会话、文件、工件、运行/操作记录和绑定，再打开空工作区 |
+
+站点清理沿用工作区站点范围（同一 eTLD+1，包含私有后缀），确认框显示具体站点。已安装的 Monkey 脚本及其版本、全局模型配置、其他站点数据和网页 cookies/storage 均保留。普通 Controller 持有共享工作区 Web Lock；清理方先排队独占锁，通过 BroadcastChannel 通知同站窗口停止并等待持久化和手动写入完成，再执行一次跨 store 删除事务。窗口恢复时重新获取共享锁、工作区和会话；工作区 generation 变化同时清除面板内的编辑草稿。上述删除仅由面板 RPC `session.delete(id)` / `workspace.clear(workspaceId)` 提供，不暴露为模型工具。
 
 后台生命周期模块根据 DevTools Port 断开清理连接，不承载模型循环。操作开始/结束/未知状态按 operationId 保存；unknown 或部分失败后先查当前效果，不自动重放。浏览器事件是有界内存缓冲，完整历史不能由重新打开 F12 恢复。
 

@@ -59,6 +59,8 @@ export interface ScriptBinding {
 export interface WorkspaceRecord {
   id: string;
   site: string;
+  /** Changes when site data is cleared, so UI drafts cannot outlive that workspace. */
+  generation?: string;
   updatedAt: number;
   bindings: Record<string, ScriptBinding>;
   lastSessionByTab?: Record<string, string>;

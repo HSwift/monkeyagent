@@ -1388,18 +1388,26 @@ strong {
 .history-list {
   height: calc(100% - 95px);
 }
+.history-entry {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  border-radius: 5px;
+  padding-right: 6px;
+}
 .history-item {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 13px 10px;
   text-align: left;
-  border-bottom: 1px solid var(--border);
+  flex: 1;
+  min-width: 0;
   width: 100%;
   border-radius: 5px;
 }
-.history-item.selected,
-.history-item:hover {
+.history-entry.selected,
+.history-entry:hover {
   background: var(--hover);
 }
 .history-item strong {
