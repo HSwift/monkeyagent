@@ -838,6 +838,8 @@ export class Controller {
         }),
         ...mcp?.tools,
       };
+      // Keep the legacy alias available for saved conversations, but advertise only current tools.
+      const activeTools = Object.keys(tools).filter((name) => name !== 'files');
       let steps = 0;
       const injected = this.run.injected!;
       let assistant: UIMessage | undefined;
@@ -852,7 +854,7 @@ export class Controller {
       const model = createModel(settings);
       const instructions = await this.buildInstructions(settings.supportsImages);
       const toolDefinitions = await Promise.all(
-        Object.keys(tools).map(async (name) => ({
+        activeTools.map(async (name) => ({
           name,
           description:
             typeof tools[name].description === 'string' ? tools[name].description : undefined,
@@ -886,7 +888,7 @@ export class Controller {
       const agent = new ToolLoopAgent({
         model,
         tools,
-        activeTools: Object.keys(tools),
+        activeTools,
         // No step cap: the loop ends when the model stops calling tools, or when the user stops it.
         // An explicit condition is required; omitting stopWhen falls back to the SDK default cap.
         stopWhen: () => false,
@@ -1060,7 +1062,7 @@ export class Controller {
       modelMessages,
       instructions: await this.buildInstructions(settings.supportsImages),
       tools: tools as unknown as Record<string, DebugPackTool>,
-      activeTools: Object.keys(tools),
+      activeTools: Object.keys(tools).filter((name) => name !== 'files'),
       docs: API_DOCS,
       settings,
       browser: {

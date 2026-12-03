@@ -191,6 +191,7 @@ test('MCP settings register original schemas with the model, execute through the
     expect(modelRequests[0].tools.map((tool: any) => tool.function.name)).toEqual(
       expect.arrayContaining(['Read', 'repl', 'mcp_catalog__Read', 'mcp_catalog__search']),
     );
+    expect(modelRequests[0].tools.map((tool: any) => tool.function.name)).not.toContain('files');
     const schema = modelRequests[0].tools.find(
       (tool: any) => tool.function.name === 'mcp_catalog__search',
     ).function.parameters;

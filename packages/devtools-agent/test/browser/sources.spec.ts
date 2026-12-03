@@ -60,7 +60,17 @@ test('CDP sources read loaded text without network replay and invalidate on relo
     const run = async (code: string) => {
       const result = await rpc(frame, 'repl.run', code, 30000);
       expect(result.success, JSON.stringify(result.error)).toBe(true);
-      return result.value;
+      if (!result.truncated) return result.value;
+      // Large source listings use the same recoverable artifact envelope as other REPL output.
+      const path = result.value.artifact?.path;
+      expect(path).toMatch(/^\/artifacts\//);
+      let content = '';
+      for (;;) {
+        const part = await rpc(frame, 'files.read', path, { offset: content.length, limit: 32000 });
+        expect(part.content.length).toBeGreaterThan(0);
+        content += part.content;
+        if (!part.truncated) return JSON.parse(content);
+      }
     };
     const before = new Map(requests);
     const list = await run('return await fs.list("/source");');

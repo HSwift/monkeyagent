@@ -160,6 +160,7 @@ test('familiar tools recover from validation errors, run browser JS and persist 
     expect((await rpc(frame, 'repl.run', 'return state.outputCalls;')).value).toBe(1);
     const first = await rpc(frame, 'snapshot');
     expect(first.run.steps).toHaveLength(6);
+    expect(first.run.tools.map((tool: any) => tool.name)).toEqual(names);
     expect(first.run.steps[0]).toMatchObject({ inputTokens: 10, outputTokens: 5 });
     expect(first.run.finishReason).toBe('stop');
     expect(JSON.stringify(first.run)).not.toContain('test-key-not-in-run');

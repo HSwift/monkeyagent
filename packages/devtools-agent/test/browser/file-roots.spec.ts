@@ -145,6 +145,8 @@ test('Files lazily lists docs and artifacts, keeps them read-only, and never exp
       .poll(async () => (await rpc(frame, 'snapshot')).workspace.site)
       .toBe('example.org');
     await expect(result).toHaveCount(0);
+    await expect(panel.locator('#tool-drawer')).toBeHidden();
+    await panel.getByRole('button', { name: 'Files', exact: true }).click();
     await expect(artifacts).toHaveAttribute('aria-expanded', 'false');
     await artifacts.click();
     await expect(panel.getByText('No saved text results', { exact: true })).toBeVisible();
