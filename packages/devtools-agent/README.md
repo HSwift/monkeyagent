@@ -62,6 +62,6 @@ pnpm agent:test
 pnpm agent:test:browser
 ```
 
-调试包从 Debug 抽屉的 **Export debug pack** 导出；面板不可用时有 Service Worker 导出脚本。具体方法、公开网站模型回放及本地准备要求统一见[测试与调试](../../docs/agent-testing.md)。模拟模型浏览器测试不能证明真实模型效率，实验结论与失败更正统一见[评估记录](../../docs/agent-evaluation.md)。
+调试包从右上角 **More actions → Export debug pack** 导出；面板不可用时有 Service Worker 导出脚本。具体方法、公开网站模型回放及本地准备要求统一见[测试与调试](../../docs/agent-testing.md)。模拟模型浏览器测试不能证明真实模型效率，实验结论与失败更正统一见[评估记录](../../docs/agent-evaluation.md)。
 
 组件来源和许可见 [THIRD_PARTY.md](THIRD_PARTY.md)。构建生成 THIRD_PARTY_LICENSES.txt 并随扩展发布。

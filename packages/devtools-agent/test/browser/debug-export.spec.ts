@@ -1,5 +1,6 @@
 import { test, expect, chromium } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { strFromU8, unzipSync } from 'fflate';
 import { instrumentPanel, rpc, routeExampleSite } from './helpers';
 
 test('internal console export reads a session and its site workspace without changing data and redacts credentials', async () => {
@@ -140,6 +141,26 @@ test('internal console export reads a session and its site workspace without cha
     }
     expect((await rpc(frame, 'settings.get')).apiKey).toBe('MODEL_SECRET_123');
     expect((await rpc(frame, 'files.read', original.path)).content).toBe('second revision');
+
+    const panel = page.frameLocator('iframe');
+    await panel.getByRole('button', { name: 'More actions', exact: true }).click();
+    await expect(panel.getByRole('menuitem', { name: 'MCP servers', exact: true })).toBeVisible();
+    await expect(
+      panel.getByRole('menuitem', { name: 'Clear site data', exact: true }),
+    ).toBeVisible();
+    const downloading = page.waitForEvent('download');
+    await panel.getByRole('menuitem', { name: 'Export debug pack', exact: true }).click();
+    const download = await downloading;
+    expect(download.suggestedFilename()).toMatch(/^monkeyagent-debug-example\.org-.*\.zip$/);
+    const entries = unzipSync(new Uint8Array(await readFile((await download.path())!)));
+    const manifest = JSON.parse(strFromU8(entries['manifest.json']));
+    expect(manifest.scope.sessionId).toBe(current.session.id);
+    expect(strFromU8(entries['workspace/files/workspace/main.js'])).toBe('second revision');
+    const exportedText = Object.values(entries)
+      .map((entry) => strFromU8(entry))
+      .join('\n');
+    expect(exportedText).not.toContain('MODEL_SECRET_123');
+    expect(exportedText).not.toContain('OTHER_WORKSPACE_PRIVATE_DATA');
   } finally {
     await context.close();
   }

@@ -30,7 +30,7 @@ function readManifest() {
     // TODO: use it when it graduates from Canary into Stable
     // message_serialization: 'structured_clone',
     host_permissions: ['<all_urls>'],
-    permissions: data.permissions.filter(p => p !== '<all_urls>' && p !== 'webRequestBlocking').concat([
+    permissions: [...new Set(data.permissions.filter(p => p !== '<all_urls>' && p !== 'webRequestBlocking').concat([
       'alarms',
       'debugger',
       'declarativeNetRequestWithHostAccess',
@@ -40,7 +40,7 @@ function readManifest() {
       'publicSuffix',
       'userScripts',
       'webNavigation',
-    ].filter(Boolean)),
+    ].filter(Boolean)))],
   });
   return data;
 }

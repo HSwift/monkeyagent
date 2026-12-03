@@ -43,7 +43,7 @@ MONKEYAGENT_PUBLIC_MCP=1 pnpm --filter @monkeyagent/devtools-agent test:browser 
 
 ### Agent 面板可用
 
-在 Debug 抽屉点击 **Export debug pack**，下载当前 session 的 `monkeyagent-debug-<站点>-<时间>.zip`。
+在右上角 **More actions** 菜单点击 **Export debug pack**，下载当前 session 的 `monkeyagent-debug-<站点>-<时间>.zip`。
 
 | 路径 | 内容 |
 | --- | --- |
