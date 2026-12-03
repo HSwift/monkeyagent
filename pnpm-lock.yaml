@@ -478,6 +478,9 @@ importers:
 
   packages/devtools-agent:
     dependencies:
+      '@ai-sdk/mcp':
+        specifier: 2.0.107
+        version: 2.0.107(zod@4.6.7)
       '@ai-sdk/openai-compatible':
         specifier: 3.0.85
         version: 3.0.85(zod@4.6.7)
@@ -630,6 +633,12 @@ packages:
     peerDependencies:
       zod: ^4.6.6
 
+  '@ai-sdk/mcp@2.0.107':
+    resolution: {integrity: sha512-TqbxKYaEpRE7jTg/6sSeuEQIyP/MzyjccEaDMPxJIGT7GBCWV346UpN/aAKJQWhT/B9OrFmpem3rAlguZKaTyA==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^4.6.6
+
   '@ai-sdk/mcp@2.0.91':
     resolution: {integrity: sha512-N6+vu+RoKklEjuGiExe3ePpgGSsErzylScFEVcL6PblzALuVlzlGTNU7VFhZrn2UJ173+rL6Zm2bJ0zSmvjO9Q==}
     engines: {node: '>=22'}
@@ -648,8 +657,18 @@ packages:
     peerDependencies:
       zod: ^4.6.6
 
+  '@ai-sdk/provider-utils@5.0.86':
+    resolution: {integrity: sha512-mni1RnIiyLdXGdsZJz5Zq3XyOx4MjeO7oaWfjrNIA2984zdDv44HBNBXjh294dLZ4BV3p9yKqJrC7vBDP5elBQ==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^4.6.6
+
   '@ai-sdk/provider@4.0.36':
     resolution: {integrity: sha512-GqvWZSZdBelCGughlBdOoupT258rgM3YMbaLAS9WSZJ0vlt8c9vm3My+ZT31mYhiReMCMCF2qF2axnGbILpk1A==}
+    engines: {node: '>=22'}
+
+  '@ai-sdk/provider@4.0.39':
+    resolution: {integrity: sha512-jRvAhvW23+TeMGVCME2WGejP/TjzyDg7TplUep3t8HcEYnC2/8zqhCy9RRrjjVs1ljcygABZ8pQ21MbCRdF01w==}
     engines: {node: '>=22'}
 
   '@ai-sdk/react@4.0.167':
@@ -8324,6 +8343,14 @@ snapshots:
       '@vercel/oidc': 3.2.0
       zod: 4.6.7
 
+  '@ai-sdk/mcp@2.0.107(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.39
+      '@ai-sdk/provider-utils': 5.0.86(zod@4.6.7)
+      cross-spawn: 7.0.6
+      pkce-challenge: 5.0.1
+      zod: 4.6.7
+
   '@ai-sdk/mcp@2.0.91(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.36
@@ -8347,7 +8374,19 @@ snapshots:
       undici: 7.30.2
       zod: 4.6.7
 
+  '@ai-sdk/provider-utils@5.0.86(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.39
+      '@standard-schema/spec': 1.1.0
+      '@workflow/serde': 4.1.0
+      eventsource-parser: 3.1.1
+      zod: 4.6.7
+
   '@ai-sdk/provider@4.0.36':
+    dependencies:
+      json-schema: 0.4.0
+
+  '@ai-sdk/provider@4.0.39':
     dependencies:
       json-schema: 0.4.0
 

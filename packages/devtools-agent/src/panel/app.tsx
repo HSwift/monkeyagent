@@ -16,6 +16,7 @@ import {
   AlertCircle,
   RotateCcw,
   Trash2,
+  Plug,
 } from 'lucide-react';
 import { Button, IconButton, Modal, Scroller, Tooltip } from '../components/ui';
 import { Conversation, ChatMessage } from '../components/conversation';
@@ -23,6 +24,7 @@ import { injectionMessage, interleave } from '../agent/interleave';
 import { ControllerChatTransport, type ControllerClient } from '../protocol/client';
 import type { ModelSettings, Snapshot } from '../protocol/types';
 import { Settings } from './settings';
+const McpSettings = lazy(() => import('./mcp').then((module) => ({ default: module.McpSettings })));
 import type { WorkspaceView } from './workspace';
 const WorkspacePane = lazy(() =>
   import('./workspace').then((module) => ({ default: module.WorkspacePane })),
@@ -52,6 +54,7 @@ export function App({ client }: { client: ControllerClient }) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [error, setError] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mcpOpen, setMcpOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -101,6 +104,7 @@ export function App({ client }: { client: ControllerClient }) {
     setSelectedFile(undefined);
     setDataAction(undefined);
     setHistoryOpen(false);
+    setMcpOpen(false);
   }, [snapshot?.workspace.id, snapshot?.workspace.generation]);
   useEffect(() => {
     const stop = (event: KeyboardEvent) => {
@@ -263,6 +267,10 @@ export function App({ client }: { client: ControllerClient }) {
                     <Settings2 size={15} />
                     Model settings
                   </DropdownMenu.Item>
+                  <DropdownMenu.Item onSelect={() => setMcpOpen(true)}>
+                    <Plug size={15} />
+                    MCP servers
+                  </DropdownMenu.Item>
                   <DropdownMenu.Separator />
                   <DropdownMenu.Item
                     disabled={clearing || dataBusy}
@@ -373,6 +381,18 @@ export function App({ client }: { client: ControllerClient }) {
           client={client}
           saved={applySettings}
         />
+        <Suspense fallback={null}>
+          {snapshot && (
+            <McpSettings
+              key={`${snapshot.workspace.id}:${snapshot.workspace.generation ?? ''}`}
+              open={mcpOpen}
+              onOpenChange={setMcpOpen}
+              client={client}
+              workspaceId={snapshot.workspace.id}
+              site={snapshot.workspace.site}
+            />
+          )}
+        </Suspense>
         <Modal
           open={clearOpen}
           onOpenChange={(open) => {
@@ -447,7 +467,7 @@ export function App({ client }: { client: ControllerClient }) {
           title={dataAction?.kind === 'site' ? 'Clear site Agent data' : 'Delete session'}
           description={
             dataAction?.kind === 'site'
-              ? `Delete all Agent sessions, messages, files, artifacts, run records and script bindings for ${dataAction.site}, including its subdomains. Stop tasks in all Agent windows for this site. Installed Monkey scripts and their versions, model settings, other sites, and website cookies/storage are kept. This cannot be undone.`
+              ? `Delete all Agent sessions, messages, files, artifacts, run records, script bindings, MCP servers and MCP authorization for ${dataAction.site}, including its subdomains. Stop tasks in all Agent windows for this site. Installed Monkey scripts and their versions, model settings, other sites, and website cookies/storage are kept. This cannot be undone.`
               : `Delete “${dataAction?.kind === 'session' ? dataAction.title : ''}”, its messages, artifacts and run records. A task running in this session will be stopped. Shared workspace files and installed Monkey scripts are kept. This cannot be undone.`
           }
         >

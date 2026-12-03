@@ -12,6 +12,8 @@ export function normalizeMessageIds(messages: UIMessage[]): UIMessage[] {
 }
 
 export function toolInputHint(toolName: string) {
+  if (toolName.startsWith('mcp_'))
+    return `Invalid arguments for ${toolName}. Follow this tool's registered parameter schema and resend a corrected call.`;
   const inputs: Record<string, string> = {
     Read: 'file_path; optional offset (1-based line), limit (lines)',
     Write: 'file_path, content',

@@ -4,7 +4,7 @@ Dependencies are pinned in package.json and the repository pnpm lockfile. All ex
 
 | Component                                   | Source                                                 | License    | Use                                                                   |
 | ------------------------------------------- | ------------------------------------------------------ | ---------- | --------------------------------------------------------------------- |
-| AI SDK / AI SDK React / compatible provider | https://github.com/vercel/ai                           | Apache-2.0 | ToolLoopAgent, useChat, streaming, model transport                    |
+| AI SDK / AI SDK React / compatible provider / MCP client | https://github.com/vercel/ai                           | Apache-2.0 | ToolLoopAgent, useChat, streaming, model and MCP transports                    |
 | React                                       | https://github.com/facebook/react                      | MIT        | Frontend                                                              |
 | Radix UI                                    | https://github.com/radix-ui/primitives                 | MIT        | Dialog/Sheet, Tabs, Tooltip, Collapsible, Scroll Area                 |
 | shadcn/ui patterns                          | https://github.com/shadcn-ui/ui                        | MIT        | Composition patterns for accessible primitives and AI chat/tool views |

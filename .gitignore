@@ -9,3 +9,7 @@ node_modules/
 
 # Private keys (e.g. CRX signing key)
 *.pem
+
+# Local page traces and harness analysis inputs
+/case/
+/codex-browser-use-analysis/

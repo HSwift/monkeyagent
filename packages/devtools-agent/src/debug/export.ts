@@ -50,6 +50,7 @@ const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 const iso = (time?: number) => (time ? new Date(time).toISOString() : undefined);
 
 function toolSchema(schema: unknown) {
+  if (schema && typeof schema === 'object' && 'jsonSchema' in schema) return schema.jsonSchema;
   if (!(schema instanceof z.ZodType)) return schema ?? null;
   try {
     return z.toJSONSchema(schema, { unrepresentable: 'any' });

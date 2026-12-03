@@ -43,6 +43,9 @@ export function Modal({
   description,
   children,
   sheet = false,
+  className,
+  overlayClassName,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -50,13 +53,17 @@ export function Modal({
   description?: string;
   children: ReactNode;
   sheet?: boolean;
+  className?: string;
+  overlayClassName?: string;
+  onCloseAutoFocus?: ComponentPropsWithRef<typeof Dialog.Content>['onCloseAutoFocus'];
 }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
+        <Dialog.Overlay className={clsx('dialog-overlay', overlayClassName)} />
         <Dialog.Content
-          className={clsx('dialog-content', sheet && 'sheet')}
+          className={clsx('dialog-content', sheet && 'sheet', className)}
+          onCloseAutoFocus={onCloseAutoFocus}
           aria-describedby={description ? undefined : undefined}
         >
           <div className="dialog-header">

@@ -1,6 +1,7 @@
 import {
   ToolLoopAgent,
   asSchema,
+  jsonSchema,
   generateText,
   convertToModelMessages,
   readUIMessageStream,
@@ -8,6 +9,7 @@ import {
   NoSuchToolError,
   type UIMessage,
   type UIMessageChunk,
+  type ToolSet,
 } from 'ai';
 import { BrowserSession } from '../browser/session';
 import { ReplClient } from '../repl/client';
@@ -30,7 +32,16 @@ import { clearWorkspace, deleteSession } from '../workspace/cleanup';
 import { DEFAULT_SESSION_TITLE, SessionService } from '../workspace/session';
 import { siteWorkspaceId } from '../workspace/site';
 import { createModel, loadSettings, saveSettings, checkConnection } from '../model/settings';
-import { ACTIVE_TOOLS, createTools } from '../agent/tools';
+import {
+  loadMcpServers,
+  loadMcpSiteSettings,
+  saveMcpServers,
+  forgetMcpAuthorization,
+  importLegacyMcp,
+  clearMcpSite,
+  type McpServer,
+} from '../mcp/settings';
+import { createTools } from '../agent/tools';
 import { prepareToolOutput } from '../agent/output';
 import { FileTools } from '../agent/file-tools';
 import { INSTRUCTIONS } from '../agent/prompt';
@@ -64,6 +75,9 @@ const MUTATIONS = new Set([
   'scripts.restore',
   'scripts.setEnabled',
   'browser.connect',
+  'mcp.save',
+  'mcp.import',
+  'mcp.disconnect',
 ]);
 export class Controller {
   private db!: AgentDB;
@@ -418,6 +432,28 @@ export class Controller {
         return saveSettings(args[0] as ModelSettings);
       case 'settings.check':
         return checkConnection(args[0] as ModelSettings);
+      case 'mcp.list':
+        return loadMcpSiteSettings(this.mcpSite(args[0]));
+      case 'mcp.save':
+        if (this.streamTask)
+          throw new AgentError('busy', 'Stop the current task before changing MCP servers.');
+        return saveMcpServers(this.mcpSite(args[1]), args[0] as McpServer[]);
+      case 'mcp.import':
+        if (this.streamTask)
+          throw new AgentError('busy', 'Stop the current task before changing MCP servers.');
+        return importLegacyMcp(this.mcpSite(args[0]));
+      case 'mcp.disconnect':
+        if (typeof args[0] !== 'string')
+          throw new AgentError('invalid_mcp', 'Server name required.');
+        return forgetMcpAuthorization(this.mcpSite(args[1]), args[0]);
+      case 'mcp.test':
+      case 'mcp.authorize': {
+        const siteId = this.mcpSite(args[1]);
+        const config = (await loadMcpServers(siteId)).find((server) => server.id === args[0]);
+        if (!config) throw new AgentError('not_found', 'MCP server not found.');
+        const { testMcpServer } = await import('../mcp/client');
+        return testMcpServer(siteId, config, method === 'mcp.authorize');
+      }
       case 'chat.start': {
         if (this.streamTask) throw new AgentError('busy', 'A task is already running.');
         const [streamId, messages, conversationId] = args as [string, UIMessage[], string];
@@ -541,6 +577,14 @@ export class Controller {
       default:
         throw new AgentError('unknown_method', `Unknown controller method: ${method}`);
     }
+  }
+  private mcpSite(expected: unknown) {
+    if (expected !== this.workspace.id)
+      throw new AgentError(
+        'site_scope',
+        'The site changed. Reopen MCP settings for the current site.',
+      );
+    return this.workspace.id;
   }
   private async switchSession(id?: string) {
     const change = this.siteChanges.then(async () => {
@@ -701,6 +745,7 @@ export class Controller {
           if (exclusive) {
             releaseExclusive = await exclusive;
             await clearWorkspace(this.db, workspaceId);
+            await clearMcpSite(workspaceId);
           }
         } finally {
           clearTimeout(timeout);
@@ -728,6 +773,7 @@ export class Controller {
   private async start(messages: UIMessage[]) {
     messages = normalizeMessageIds(messages);
     const abort = (this.abort = new AbortController());
+    const workspaceId = this.workspace.id;
     this.messages = [...messages];
     this.error = undefined;
     this.run = {
@@ -742,6 +788,7 @@ export class Controller {
       steps: [],
     };
     let failed = false;
+    let mcp: Awaited<ReturnType<typeof import('../mcp/client').connectMcpTools>> | undefined;
     try {
       await this.persistMessages();
       await this.saveRun();
@@ -771,14 +818,26 @@ export class Controller {
       this.targetUrl = targetUrl;
       await this.session.patch({ targetUrl: this.targetUrl });
       this.notifyWorkspace();
-      const tools = createTools({
-        workspace: this.workspace,
-        fileTools: this.fileTools,
-        supportsImages: settings.supportsImages,
-        execute: (name, input, fn, signal) => this.execute(name, input, fn, signal),
-        repl: (code, timeout, signal) =>
-          this.repl.run(code, timeout, this.operationSignal ?? signal),
-      });
+      const servers = await loadMcpServers(workspaceId);
+      if (servers.some((server) => server.enabled)) {
+        const { connectMcpTools } = await import('../mcp/client');
+        mcp = await connectMcpTools(workspaceId, servers, {
+          signal: abort.signal,
+          supportsImages: settings.supportsImages,
+          execute: (name, input, fn, signal) => this.execute(name, input, fn, signal),
+        });
+      }
+      const tools: ToolSet = {
+        ...createTools({
+          workspace: this.workspace,
+          fileTools: this.fileTools,
+          supportsImages: settings.supportsImages,
+          execute: (name, input, fn, signal) => this.execute(name, input, fn, signal),
+          repl: (code, timeout, signal) =>
+            this.repl.run(code, timeout, this.operationSignal ?? signal),
+        }),
+        ...mcp?.tools,
+      };
       let steps = 0;
       const injected = this.run.injected!;
       let assistant: UIMessage | undefined;
@@ -793,12 +852,14 @@ export class Controller {
       const model = createModel(settings);
       const instructions = await this.buildInstructions(settings.supportsImages);
       const toolDefinitions = await Promise.all(
-        ACTIVE_TOOLS.map(async (name) => ({
+        Object.keys(tools).map(async (name) => ({
           name,
-          description: tools[name].description,
+          description:
+            typeof tools[name].description === 'string' ? tools[name].description : undefined,
           schema: await asSchema<unknown>(tools[name].inputSchema!).jsonSchema,
         })),
       );
+      this.run.tools = toolDefinitions;
       const session = this.session;
       const conversationId = this.conversationId;
       const context = new ContextCompactor({
@@ -825,7 +886,7 @@ export class Controller {
       const agent = new ToolLoopAgent({
         model,
         tools,
-        activeTools: [...ACTIVE_TOOLS],
+        activeTools: Object.keys(tools),
         // No step cap: the loop ends when the model stops calling tools, or when the user stops it.
         // An explicit condition is required; omitting stopWhen falls back to the SDK default cap.
         stopWhen: () => false,
@@ -890,7 +951,7 @@ export class Controller {
           // Only a real `error` stream chunk (handled below) fails the run.
           if (InvalidToolInputError.isInstance(error)) return toolInputHint(error.toolName);
           if (NoSuchToolError.isInstance(error))
-            return 'Unknown tool. Available tools are Read, Write, Edit, Glob, Grep and repl; read /docs/agent-guide.md.';
+            return `Unknown tool. Available tools: ${Object.keys(tools).join(', ')}.`;
           return errorData(error).message;
         },
       });
@@ -929,6 +990,7 @@ export class Controller {
         data: this.error,
       });
     } finally {
+      await mcp?.close();
       // this.messages already includes consumed messages: compose() runs on every injection.
       this.run.endedAt = Date.now();
       try {
@@ -962,13 +1024,20 @@ export class Controller {
     const unavailable = async (): Promise<never> => {
       throw new AgentError('debug_export', 'Tools cannot run during debug export.');
     };
-    const tools = createTools({
+    const tools: ToolSet = createTools({
       workspace: this.workspace,
       fileTools: this.fileTools,
       supportsImages: settings.supportsImages,
       execute: unavailable,
       repl: unavailable,
     });
+    for (const definition of this.run?.tools ?? [])
+      if (definition.name.startsWith('mcp_'))
+        tools[definition.name] = {
+          description: definition.description,
+          inputSchema: jsonSchema(definition.schema as Parameters<typeof jsonSchema>[0]),
+          execute: unavailable,
+        };
     const messages = normalizeMessageIds(this.messages);
     let modelMessages: unknown;
     try {
@@ -991,7 +1060,7 @@ export class Controller {
       modelMessages,
       instructions: await this.buildInstructions(settings.supportsImages),
       tools: tools as unknown as Record<string, DebugPackTool>,
-      activeTools: ACTIVE_TOOLS,
+      activeTools: Object.keys(tools),
       docs: API_DOCS,
       settings,
       browser: {

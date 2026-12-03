@@ -79,7 +79,7 @@ export class WorkspaceService {
     const docs = () =>
       Object.entries(API_DOCS).map(([path, content]) => ({
         path,
-        revision: 'docs-v17',
+        revision: 'docs-v18',
         updatedAt: 0,
         size: content.length,
       }));
@@ -168,7 +168,7 @@ export class WorkspaceService {
     }
     if (API_DOCS[path])
       return {
-        file: { path, content: API_DOCS[path], revision: 'docs-v17', updatedAt: 0 },
+        file: { path, content: API_DOCS[path], revision: 'docs-v18', updatedAt: 0 },
         kind: 'docs',
       };
     const result = await this.db.get('files', this.key(path));

@@ -11,6 +11,7 @@ Agent 是独立的 `packages/devtools-agent/` 包，随 Monkey 的 Chromium MV3 
 | DevTools Controller | inspected tab、面板通信、执行队列、模型循环、持久化与工具分派 | [controller.ts](../packages/devtools-agent/src/devtools/controller.ts) |
 | 面板 | 对话、文件/上传、Changes、Debug、模型设置、草稿状态 | [panel/](../packages/devtools-agent/src/panel) |
 | Agent | 六个工具、文件操作、输出、上下文压缩、提示词与技能索引 | [agent/](../packages/devtools-agent/src/agent) |
+| MCP 客户端 | 远程服务配置、OAuth/PKCE、工具发现与动态注册 | [mcp/](../packages/devtools-agent/src/mcp) |
 | REPL | QuickJS Worker、异步宿主调用、取消、执行限制与语法定位 | [repl/](../packages/devtools-agent/src/repl) |
 | 浏览器 | 原生 debugger、页面观察/动作、资源与 F12 Network | [browser/](../packages/devtools-agent/src/browser) |
 | 工作区 | 站点隔离、文件修订、session、工件和只读资源 | [workspace/](../packages/devtools-agent/src/workspace) |
@@ -72,6 +73,12 @@ Read/Write/Edit 与 REPL 文件读写共用观察修订；底层事务比较当�
 
 IndexedDB 保存 workspaces、sessions、files、conversations、runs、operations 与 artifacts；旧数据迁移保留 session 和当前内容，同名不同内容保存迁移副本。API Key 保存在独立扩展配置项，不进入工作区、提示词、REPL 或调试导出。
 
+远程 MCP 配置与 OAuth 凭据保存在按 site workspaceId 分区的独立扩展配置项，配置锁与授权锁也按站点隔离；只有当前 site 启用的服务会注册到模型，同名服务可在其他站点配置不同端点和授权。面板显示作用域，所有配置/测试/授权 RPC 携带预期 workspaceId，跨站导航后旧操作会被拒绝，设置页和草稿关闭。每次任务开始发现本站启用服务的完整分页工具列表，以服务名前缀避免与内置工具重名；保留服务端 JSON Schema，工具定义进入该次 run 记录和上下文预算。工具经原串行执行队列调用，沿用操作记录、输出持久化、取消及 unknown 语义，任务结束关闭客户端。连接/授权失败会明确终止任务，要求重新授权时由用户在面板操作，不在模型循环中弹登录窗口。
+
+站点清理会删除本站 MCP 配置及授权，其他站点和全局模型配置保留。OAuth 凭据写入在站点配置锁内校验配置和 generation；清理后即使重加同名服务，旧授权回调也不能写回。旧版全局 MCP 配置只作为未启用的迁移来源，用户在目标站点明确导入后，配置和已有授权才移入该站点，随后删除旧全局来源，不复制给所有站点。
+
+MCP 使用打包的 AI SDK 客户端，支持远程 Streamable HTTP 与旧 SSE，OAuth 通过 chrome.identity 完成动态客户端注册、PKCE、回调校验和 token 刷新。自动注册不可用的服务可使用预先取得的 Bearer token 或自定义请求头；不承诺启动本地 stdio 进程、MCP Apps、资源/提示词 UI 或任意本机命令。
+
 ## 会话生命周期
 
 | 场景 | 行为 |
@@ -84,7 +91,7 @@ IndexedDB 保存 workspaces、sessions、files、conversations、runs、operatio
 | Clear context | 停止并清除本段消息、队列、REPL 临时状态与摘要，保留文件/绑定/模型设置 |
 | New session | 创建独立对话，继续使用本站共享文件 |
 | Delete session | 从历史列表确认删除会话、消息、运行/操作记录及该会话工件；保留共享文件与脚本绑定。删除当前会话时先停止任务，再创建空会话；被其他窗口占用的会话需先关闭对应窗口 |
-| Clear site data | 从更多操作确认清理本站全部 Agent 数据；停止同站所有 Agent 窗口任务，清除会话、文件、工件、运行/操作记录和绑定，再打开空工作区 |
+| Clear site data | 从更多操作确认清理本站全部 Agent 数据；停止同站所有 Agent 窗口任务，清除会话、文件、工件、运行/操作记录、绑定和本站 MCP 配置/授权，再打开空工作区 |
 
 站点清理沿用工作区站点范围（同一 eTLD+1，包含私有后缀），确认框显示具体站点。已安装的 Monkey 脚本及其版本、全局模型配置、其他站点数据和网页 cookies/storage 均保留。普通 Controller 持有共享工作区 Web Lock；清理方先排队独占锁，通过 BroadcastChannel 通知同站窗口停止并等待持久化和手动写入完成，再执行一次跨 store 删除事务。窗口恢复时重新获取共享锁、工作区和会话；工作区 generation 变化同时清除面板内的编辑草稿。上述删除仅由面板 RPC `session.delete(id)` / `workspace.clear(workspaceId)` 提供，不暴露为模型工具。
 

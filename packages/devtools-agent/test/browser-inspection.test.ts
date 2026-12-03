@@ -30,7 +30,7 @@ it('shows the current dialog with real DOM IDs, values and states, omitting dupl
     node('input', 'textbox', 'Cluster', {
       parentId: 'wrap',
       backendDOMNodeId: 1234,
-      value: { value: 'SH-DEMO-1' },
+      value: { value: 'demo-region' },
     }),
     node('button', 'button', 'Export', {
       parentId: 'wrap',
@@ -47,7 +47,7 @@ it('shows the current dialog with real DOM IDs, values and states, omitting dupl
   ];
   const view = formatPageState(nodes, info);
   expect(view).toContain('[scope] dialog "Job 123"');
-  expect(view).toContain('[1234] textbox "Cluster" = "SH-DEMO-1"');
+  expect(view).toContain('[1234] textbox "Cluster" = "demo-region"');
   expect(view).toContain('[5678] button "Export" disabled');
   expect(view).toContain('[7777] checkbox "Selected" unchecked');
   expect(view).not.toContain('Noise');

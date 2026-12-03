@@ -31,6 +31,14 @@ pnpm --filter @monkeyagent/devtools-agent test:browser actions.spec.ts harness.s
 
 测试名称和完整清单以 test 目录、package scripts 与 Playwright 为准，不在 README 再维护一份逐文件清单。
 
+MCP 单元和浏览器测试使用本地模拟 HTTP/SSE/OAuth 服务，覆盖工具注册、参数与结构化结果、PKCE/刷新、取消、站点配置/授权隔离、跨站后的旧操作拒绝、站点清理、迟到授权回调及旧全局配置的显式迁移，不使用个人 MCP 地址或授权。公开服务的可选只读 smoke test 使用 [DeepWiki 官方 MCP](https://docs.devin.ai/work-with-devin/deepwiki-mcp)，验证当前 site 的模型工具注册及读取公开仓库目录；默认不让外部网络影响本地 suite。完成构建与 fixture 生成后可运行：
+
+```sh
+MONKEYAGENT_PUBLIC_MCP=1 pnpm --filter @monkeyagent/devtools-agent test:browser public-mcp.spec.ts
+```
+
+该 smoke test 使用模拟模型控制调用，验证真实 MCP 链路；不能据此声称真实模型的工具选择能力或效率。真实模型测试单独使用隔离 profile，其服务地址、授权和任务内容不写入源码、默认配置或测试用例。
+
 ## 导出调试证据
 
 ### Agent 面板可用
@@ -82,13 +90,15 @@ MONKEYAGENT_PUBLIC_CASE=controls MONKEYAGENT_VARIANT=after \
   pnpm --filter @monkeyagent/devtools-agent test:public-sites
 ```
 
-同样依赖本地已准备构建和配置。驱动从原网页建立独立参考，模型不知道验收答案；空工作区、相同提示词、无途中人工引导。每轮最多 8 分钟或 70 次调用。成对执行交替顺序；单项执行在报告中标为 single-variant。
+公开测试使用独立模型配置和新建运行 profile，不读取私人页面轨迹、登录态或初始工作区。运行前先构建完整扩展，通过 `test:public-sites --setup` 在隔离的 Agent 面板配置模型；密钥仅保存在本地 profile。将要比较的两版 `agent/` 目录分别保存到 `debug/public-site-benchmark/bundles/before-agent` 和 `after-agent`，再执行回放。驱动从原网页建立独立参考，模型不知道验收答案；空工作区、相同提示词、无途中人工引导。每轮最多 8 分钟或 70 次调用。成对执行交替顺序；单项执行在报告中标为 single-variant。
 
 | 环境变量 | 用途 |
 | --- | --- |
+| MONKEYAGENT_PUBLIC_BUNDLES | 冻结构建目录，默认 debug/public-site-benchmark/bundles |
+| MONKEYAGENT_PUBLIC_MODEL_PROFILE | 隔离模型配置目录，默认 debug/public-site-benchmark/model-profile |
 | MONKEYAGENT_PUBLIC_OUTPUT | 独立报告目录，默认 debug/public-site-benchmark |
 | MONKEYAGENT_PUBLIC_CACHE | 共用读取缓存目录；含 Set-Cookie 响应不落盘 |
-| MONKEYAGENT_BASELINE_BUNDLE | debug/agent-ab 下的基线构建目录，默认 before-agent |
+| MONKEYAGENT_BASELINE_BUNDLE | MONKEYAGENT_PUBLIC_BUNDLES 下的基线构建目录，默认 before-agent |
 | MONKEYAGENT_BASELINE_REVISION | 报告中的基线标签，默认 2c240f3a |
 | MONKEYAGENT_PUBLIC_CASE / MONKEYAGENT_VARIANT | 单项选择：books/quotes/controls/filter，before/after |
 
@@ -100,4 +110,4 @@ MONKEYAGENT_PUBLIC_CASE=controls MONKEYAGENT_VARIANT=after \
 
 报告应包含原提示词、模型配置、构建身份、原始 operations、产物与独立验收。缓存和运行顺序需标注；累计输入 token 含重复历史，墙钟时间含服务和生成开销。
 
-发现验收漏洞时保留原自动结果，追加复核证据并更正最终 verdict；不能只保留成功重跑。预设功能检查、成对模型比较、单版本补测分别记录。现有结果和已知安装限制统一见[评估记录](agent-evaluation.md)。
+发现验收漏洞时保留原自动结果，追加复核证据并更正最终 verdict；不能只保留成功重跑。预设功能检查、成对模型比较、单版本补测分别记录。现有结果和验收范围统一见[评估记录](agent-evaluation.md)。

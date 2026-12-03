@@ -9,9 +9,9 @@ test('REPL page views expose focused AX and bounded DOM details without requirin
       <nav>${Array.from({ length: 80 }, (_, i) => `<a href="#nav${i}">Navigation noise ${i}</a>`).join('')}</nav>
       <main><h1>Job table</h1><button>Open source Job</button></main>
       <div role="dialog" aria-modal="true" aria-label="Job source-123">
-        <div class="dialog-head" style="display:flex;gap:8px"><h2>Job source-123</h2><button disabled>Export</button></div>
-        <div class="dialog-content"><label>Cluster <input value="SH-DEMO-1"></label>
-          <a href="https://example.com/#/jobs?jobId=source-123&amp;cluster=SH-DEMO-1">ExampleBench</a>
+        <div class="dialog-heading" style="display:flex;gap:8px"><h2>Job source-123</h2><button disabled>Export</button></div>
+        <div class="dialog-content"><label>Cluster <input value="demo-region"></label>
+          <a href="https://example.com/#/jobs?jobId=source-123&amp;cluster=demo-region">Example console</a>
         </div><footer><button>Close</button></footer>
       </div>`);
   });
@@ -46,7 +46,7 @@ test('REPL page views expose focused AX and bounded DOM details without requirin
     const view = observed.observations[0].value;
     expect(view).toContain('[scope] dialog "Job source-123"');
     expect(view).toContain('textbox "Cluster');
-    expect(view).toContain('"SH-DEMO-1"');
+    expect(view).toContain('"demo-region"');
     expect(view).toContain('button "Export" disabled');
     expect(view).not.toContain('Navigation noise');
     const id = Number(view.match(/\[(\d+)\] button "Export"/)[1]);
@@ -55,7 +55,7 @@ test('REPL page views expose focused AX and bounded DOM details without requirin
     );
     expect(native.value.node.nodeName).toBe('BUTTON');
 
-    const inspected = await run('await inspect_element(".dialog-head"); return 42;');
+    const inspected = await run('await inspect_element(".dialog-heading"); return 42;');
     expect(inspected.value).toBe(42);
     const detail = inspected.observations[0].value;
     expect(detail.matched_count).toBe(1);
@@ -64,10 +64,10 @@ test('REPL page views expose focused AX and bounded DOM details without requirin
     expect(detail.parent.html).toContain('dialog-content');
     expect(detail.next_sibling.tag).toBe('div');
     expect(detail.links[0]).toMatchObject({
-      href: 'https://example.com/#/jobs?jobId=source-123&cluster=SH-DEMO-1',
+      href: 'https://example.com/#/jobs?jobId=source-123&cluster=demo-region',
       href_truncated: false,
     });
-    const direct = await run('return await inspect_element(".dialog-head");');
+    const direct = await run('return await inspect_element(".dialog-heading");');
     expect(direct.observations).toBeUndefined();
     expect(direct.value.matched_count).toBe(1);
     const failed = await run('await bu.state(); throw new Error("after look");');

@@ -1,12 +1,12 @@
 # Agent harness 当前能力与后续范围
 
-维护日期：2026-12-02。此文件合并原页面工具 R1–R6 需求与 helper 方案的当前状态。参数和返回值以 API 手册为准；历史设计、逐轮 case 分析和实验分别见[历史快照](archive/README.md)与[评估记录](agent-evaluation.md)。
+维护日期：2026-12-02。此文件合并原页面工具 R1–R6 需求与 helper 方案的当前状态。参数和返回值以 API 手册为准；历史设计和公开页面实验分别见[历史快照](archive/README.md)与[评估记录](agent-evaluation.md)。
 
 ## 取舍原则
 
-围绕原始“抽样/导出”和“弹窗增加按钮”case，以及补充公共网站任务，优先解决已经看到的重复探索、数据搬运和接口不一致。接口补通用能力与自洽契约，skill 处理流程与用法；不把每次模型误用变成新接口或隐式兼容。
+围绕数据提取、页面交互和用户脚本开发等公开网站任务，优先解决已经看到的重复探索、数据搬运和接口不一致。接口补通用能力与自洽契约，skill 处理流程与用法；不把每次模型误用变成新接口或隐式兼容。
 
-继续使用 Read / Write / Edit / Glob / Grep / repl 六个顶层工具，浏览器能力仍经现有 QuickJS REPL、Controller 与原生 CDP，不构建完整 browser harness 平台。
+浏览器与文件能力继续使用 Read / Write / Edit / Glob / Grep / repl 六个内置工具，浏览器能力仍经现有 QuickJS REPL、Controller 与原生 CDP，不构建完整 browser harness 平台。用户配置的远程 MCP 工具单独动态注册，接入方式见[包 README](../packages/devtools-agent/README.md)。
 
 ## 已实现
 
@@ -57,7 +57,7 @@
 
 Browser Use 提供常见动作命名和替换输入等语义参考；Codex 提取包提供观察输出、聚焦 DOM 和事件游标思路。保留当前 REPL/CDP 形式，不复制其服务、完整动作集、对象树或生命周期平台；外部展示索引不当作本项目 backendDOMNodeId。
 
-这些是当时固定版本的静态比较，不是当前第三方产品能力或性能保证。具体来源和原比较表保留在[能力状态](agent-browser-helpers-plan.md)。
+这些是当时固定版本的静态比较，不是当前第三方产品能力或性能保证。当前接口以本项目的运行时注册和 API 手册为准。
 
 ## 后续如何推进
 

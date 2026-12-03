@@ -32,7 +32,7 @@ it('validates the bounded page inspection helpers', () => {
   expect(() => validateHostCall('bu.state', [{ max: 0 }])).toThrow('bu.state');
   expect(() => validateHostCall('bu.state', [{ max: 12001 }])).toThrow();
   expect(() => validateHostCall('bu.state', [{ scope: 'body' }])).toThrow();
-  expect(() => validateHostCall('inspect_element', ['.dialog-head'])).not.toThrow();
+  expect(() => validateHostCall('inspect_element', ['.dialog-heading'])).not.toThrow();
   expect(() => validateHostCall('inspect_element', ['  '])).toThrow();
   expect(() => validateHostCall('inspect_element', ['.modal', { all: true }])).toThrow();
 });

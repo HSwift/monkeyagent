@@ -55,12 +55,12 @@ it('exposes page inspection directly without DOM globals or extra result wrapper
     return method === 'bu.state' ? '[42] button "Close"' : { matched_count: 1 };
   });
   expect(await vm.run('return await bu.state({max:1000});', 1000)).toBe('[42] button "Close"');
-  expect(await vm.run('return await inspect_element(".dialog-head");', 1000)).toEqual({
+  expect(await vm.run('return await inspect_element(".dialog-heading");', 1000)).toEqual({
     matched_count: 1,
   });
   expect(calls).toEqual([
     { method: 'bu.state', args: [{ max: 1000 }] },
-    { method: 'inspect_element', args: ['.dialog-head'] },
+    { method: 'inspect_element', args: ['.dialog-heading'] },
   ]);
 });
 

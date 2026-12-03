@@ -78,7 +78,7 @@ pnpm dev:mv3
 
 ```js
 await bu.state();
-await inspect_element('.dialog-head');
+await inspect_element('.dialog-heading');
 ```
 
 前者给出 URL、标题、当前弹窗或主内容、控件及状态；后者给出首个 CSS 匹配的结构、父/相邻节点、附近链接及布局。按任务选择查看入口，批量提取可以直接做一次定向 DOM 查询。结果有预算和省略提示，通过 `observations` 独立返回；直接 return 同一结果时不重复展示。

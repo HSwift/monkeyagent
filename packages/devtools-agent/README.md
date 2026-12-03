@@ -38,7 +38,11 @@ pnpm --filter @monkeyagent/devtools-agent fixture
 
 ## 能力和文档入口
 
-模型仍使用六个顶层工具：Read / Write / Edit / Glob / Grep / repl。页面预览、click/type/条件等待、浏览器原生协议、文件与脚本管理通过 REPL 提供；完整能力状态以[当前清单](../../docs/agent-browser-helpers-plan.md)为准。
+模型内置六个工具：Read / Write / Edit / Glob / Grep / repl。页面预览、click/type/条件等待、浏览器原生协议、文件与脚本管理通过 REPL 提供；完整能力状态以[当前清单](../../docs/agent-browser-helpers-plan.md)为准。启用的远程 MCP 服务会额外注册顶层工具。
+
+更多操作中的 **MCP servers** 为当前 site 添加远程 Streamable HTTP 或 SSE 服务，支持 Bearer token、自定义请求头及自动客户端注册的 OAuth/PKCE。侧栏用两行卡片显示服务基础信息，并提供启停开关；点击卡片，在弹窗的 **Configuration / Tools** 页签编辑配置、连接/授权，或搜索工具、展开参数。工具列表首次打开时加载，可手动刷新。site 沿用工作区的 eTLD+1 范围（含私有后缀），同站子域共享，设置页显示具体站点；配置与授权按 site 隔离，只有本站启用的服务会在任务开始时连接。模型按 `mcp_<服务名>__<工具名>` 直接调用服务端参数，不经 REPL；修改配置在下一次任务生效。调用使用现有串行队列、取消和运行记录，清理站点数据会一并删除本站 MCP 配置与授权。本包不启动本机 stdio 进程。
+
+之前的全局 MCP 配置不会自动生效。可在目标 site 的 MCP 设置页点击 **Import previous configuration**，将旧配置及已有授权移入该站点，其他站点不会继承。
 
 任务流程通过[数据提取](src/agent/skills/extract-page-data/SKILL.md)、[页面交互](src/agent/skills/interact-with-page/SKILL.md)、[用户脚本开发](src/agent/skills/develop-userscript/SKILL.md)三个 skill 按需读取。系统只提供名称、描述和路径，正文位于只读 `/skills/<name>/SKILL.md`。
 

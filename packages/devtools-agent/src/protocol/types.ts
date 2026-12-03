@@ -107,6 +107,8 @@ export interface RunRecord {
     'provider' | 'baseURL' | 'model' | 'supportsImages' | 'autoCompactTokenLimit'
   >;
   finishReason?: string;
+  /** Model-facing definitions for this run, including dynamically registered MCP tools. */
+  tools?: { name: string; description?: string; schema: unknown }[];
   compaction?: CompactionStatus;
   steps?: {
     index: number;

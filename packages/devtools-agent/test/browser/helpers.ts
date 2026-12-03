@@ -47,6 +47,16 @@ export function rpc<T = any>(frame: Frame, method: string, ...args: unknown[]): 
   ) as Promise<T>;
 }
 
+/** MCP settings actions must identify the site shown by the panel. */
+export async function mcpRpc<T = any>(
+  frame: Frame,
+  method: string,
+  ...args: unknown[]
+): Promise<T> {
+  const { workspace } = await rpc(frame, 'snapshot');
+  return rpc<T>(frame, method, ...args, workspace.id);
+}
+
 /** CDP is used only by the test driver to reach the real hidden F12 extension page. */
 export async function targetSession(root: CDPSession, targetId: string) {
   const { sessionId } = await root.send('Target.attachToTarget', { targetId, flatten: false });
