@@ -63,7 +63,7 @@ const defsObj = {
     DEV: !isProd,
     TEST: process.env.BABEL_ENV === 'test',
     VM_VER: getVersion(),
-    VM_VER_COMMIT: gitDescribe().replace(/^[^-]+(?:-\d+(-)g)?/, '$1'), // "-6b78bbd" or ""
+    VM_VER_COMMIT: gitDescribe().match(/-\d+-g([0-9a-f]+)$/)?.[1]?.replace(/^/, '-') || '', // "-6b78bbd" or ""
   }).map(([k, v]) => ['__.' + k, /string|object/.test(typeof v) ? JSON.stringify(v) : v])),
   __VUE_OPTIONS_API__: true,
   __VUE_PROD_DEVTOOLS__: false,
