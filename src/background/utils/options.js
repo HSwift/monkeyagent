@@ -1,16 +1,19 @@
-import { compareVersion, debounce, initHooks, normalizeKeys } from '@/common';
-import { deepCopy, deepEqual, objectGet, objectSet } from '@/common/object';
+import { debounce, initHooks } from '@/common';
+import { kSortExec } from '@/common/consts';
+import { deepCopy, deepEqual, normalizeKeys, objectGet, objectSet } from '@/common/object';
 import defaults, { kScriptTemplate, kUpdateCron } from '@/common/options-defaults';
 import { migrateAutoUpdate, normalizeUpdateCron } from '@/common/cron';
+import { compareVersion } from '@/common/util';
 import broadcast from './broadcast';
-import { addOwnCommands, init, initDependency } from './init';
+import { addOwnCommands, init, initDependencyHooks } from './init';
 import storage from './storage';
 
 let changes;
 
 export const getAllOptions = () => [
-  __.VM_VER,
-  { ...defaults, ...options },
+  options,
+  IS_FIREFOX_MV2,
+  __.MV3 && (__.VM_VER + __.VM_VER_COMMIT),
 ];
 const options = {};
 export const kOptions = 'options';
@@ -75,7 +78,7 @@ export function initOptions(data, lastVersion, versionChanged) {
     && compareVersion(lastVersion, '2.45.4') <= 0) {
       options[key] = false; // In older VM it was enabled by default but used only in Firefox
     }
-    if ((val = options.filters) && val[key = 'sort'] === 'exec'
+    if ((val = options.filters) && val[key = 'sort'] === kSortExec
     && compareVersion(lastVersion, '2.31.2') <= 0) {
       val[key] += '-'; // Until reverse sort was implemented, 'size' was reversed by design
     }
@@ -104,7 +107,7 @@ function callHooks() {
 
 /** Hooks and calls the callback with a copy of all options when init is resolved */
 export function hookOptionsInit(cb) {
-  if (init) initDependency(() => cb(optProxy, true));
+  if (init) initDependencyHooks.push(() => cb(optProxy, true));
   else cb(optProxy, true);
   return hookOptions(cb);
 }

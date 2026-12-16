@@ -1,14 +1,16 @@
+import { i18n, ignoreChromeErrors, isDataUri, isRemote, isValidHttpUrl, makePause } from '@/common';
 import {
-  dataUri2text, getScriptHome, getScriptName, getScriptPrettyUrl, getScriptRunAt, getScriptsTags,
-  getScriptUpdateUrl, i18n, ignoreChromeErrors, isDataUri, isRemote, isValidHttpUrl, makePause,
-  trueJoin,
-} from '@/common';
-import {
-  CACHE_KEYS, FETCH_OPTS, INFERRED, kDownloads, kTag, PROMISE, REQ_KEYS, TIMEOUT_24HOURS,
-  TIMEOUT_WEEK, TL_AWAIT, VALUE_IDS,
+  AREA_INCOGNITO, AREA_TOP, FETCH_OPTS, INCOGNITO, INFERRED, kDownloads, kTag, TIMEOUT_24HOURS,
+  TIMEOUT_WEEK, TL_AWAIT,
 } from '@/common/consts';
+import { ICON_PREFIX } from '@/common/consts-ext';
 import { deepCopy, deepSize, forEachEntry, forEachKey, forEachValue } from '@/common/object';
-import { isGmStorageGranted } from '@/common/script';
+import {
+  getScriptHome, getScriptName, getScriptPrettyUrl, getScriptRunAt, getScriptsTags,
+  getScriptUpdateUrl, isGmStorageGranted,
+} from '@/common/script';
+import { trueJoin } from '@/common/string';
+import { dataUri2text, makeOptionsTabNumbers } from '@/common/util';
 import pluginEvents from '../plugin/events';
 import broadcast from './broadcast';
 import {
@@ -17,37 +19,56 @@ import {
 } from './script';
 import { testBlacklist, testerBatch, testScript } from './tester';
 import { getImageData } from './icon';
-import { addOwnCommands, addPublicCommands, commands, init, resolveInit } from './init';
+import {
+  addOwnCommands, addPublicCommands, commands, incognitoAllowed, init, resolveInit,
+} from './init';
 import { installedOver, NEW_INSTALL } from './on-installed';
-import patchDB from './patch-db';
 import { permissionDownloads } from './permissions';
 import { initOptions, kVersion, setOption } from './options';
-import sessionData, {
-  flushSession, kScriptSizes, scriptSizes, setScriptSizes,
-} from './session-data';
+import sessionData, { isNewSession, scriptSizes, setScriptSizes } from './session-data';
 import storage, {
   S_CACHE, S_CODE, S_REQUIRE, S_SCRIPT, S_VALUE,
   S_CACHE_PRE, S_CODE_PRE, S_MOD_PRE, S_REQUIRE_PRE, S_SCRIPT_PRE, S_VALUE_PRE,
   getStorageKeys,
 } from './storage';
 import { storageCacheHas, storageChanging } from './storage-cache';
-import { reloadTabForScript } from './tabs';
+import { getFrameArea, reloadTabForScript } from './tabs';
 import { vetUrl } from './url';
 import { saveScriptVersion, scriptHistoryKey } from './script-history';
 
 let maxScriptId = 0;
 let maxScriptPosition = 0;
+let vacuuming;
 /** @type {Map<string,number>} */
 export let dbKeys = new Map(); // 1: exists, 0: known to be absent
 /** Ensuring slow icons don't prevent installation/update */
 const ICON_TIMEOUT = 1000;
 export const kTryVacuuming = 'Try vacuuming database in options.';
+export const CACHE_KEYS = 'cacheKeys';
+export const REQ_KEYS = 'reqKeys';
+export const VALUE_IDS = 'valueIds';
+export const PROMISE = 'promise';
+const STORAGE_ROUTES = {
+  [S_CACHE]: CACHE_KEYS,
+  [S_CODE]: IDS,
+  [S_REQUIRE]: REQ_KEYS,
+  [S_VALUE]: VALUE_IDS,
+};
+const STORAGE_ROUTES_ENTRIES = Object.entries(STORAGE_ROUTES);
+const notifiedBadScripts = new Set();
+/** Sizes of an id that no longer exists, e.g. hard-deleted while a UI still lists it */
+const NO_SIZES = [0, 0, 0, 0, 0];
 /** Same order as in SIZE_TITLES and getSizes */
 export const sizesPrefixRe = RegExp(
   `^(${S_CODE_PRE}|${S_SCRIPT_PRE}|${S_VALUE_PRE}|${S_REQUIRE_PRE}|${S_CACHE_PRE}${S_MOD_PRE})`);
 /** @type {{ [type: 'cache' | 'require']: { [url: string]: Promise<?> } }} */
 const pendingDeps = { [S_CACHE]: {}, [S_REQUIRE]: {} };
 const depsPorts = {};
+const makeEnv = () => ({
+  depsMap: {},
+  [RUN_AT]: {},
+  [SCRIPTS]: [],
+});
 
 addPublicCommands({
   GetScriptVer(opts) {
@@ -63,9 +84,8 @@ addOwnCommands({
   CheckRemove: checkRemove,
   RemoveScripts: removeScripts,
   GetData: getData,
-  GetMoreIds({ url, [kTop]: isTop, [IDS]: ids }) {
-    return getScriptsByURL(url, isTop, null, ids);
-  },
+  GetMoreIds: ({ url, [kTop]: isTop, [IDS]: ids, tab }) =>
+    getScriptsByURL(url, getFrameArea(isTop, tab), null, ids),
   /** @return {VMScript} */
   GetScript: getScript,
   GetSizes: getSizes,
@@ -121,16 +141,15 @@ addOwnCommands({
   ParseMetaErrors: data => parseMetaWithErrors(data).errors,
   ParseScript: parseScript,
   /** @return {Promise<void>} */
-  UpdateScriptInfo({ id, config, custom }) {
-    return updateScriptInfo(id, {
-      config,
-      custom,
-      props: { lastModified: Date.now() },
-    });
+  UpdateScriptInfo({ id, ...data }) {
+    data.props = { lastModified: Date.now() };
+    return updateScriptInfo(id, data);
   },
   /** @return {Promise<number>} */
   Vacuum: vacuum,
 });
+
+initializeDatabase();
 
 export async function initializeDatabase(reset) {
   if (reset) {
@@ -157,7 +176,6 @@ export async function initializeDatabase(reset) {
     keys = keys.split(/\n+/);
     data = await storage.api.get(keys);
   }
-  if (installedOver === NEW_INSTALL) await patchDB();
   if (installedOver) storage.api.set({ [kVersion]: __.VM_VER });
   const uriMap = {};
   const defaultCustom = getDefaultCustom();
@@ -213,7 +231,7 @@ export async function initializeDatabase(reset) {
       aliveScripts, removedScripts, maxScriptId, maxScriptPosition, scriptMap, scriptSizes,
     });
   }
-  if (!__.MV3 || !sessionData.init) {
+  if (!__.MV3 || isNewSession) {
     if (allKeys?.length) {
       const set = new Set(keys); // much faster lookup
       const data2 = await storage.api.get(allKeys.filter(k => !set.has(k)));
@@ -228,8 +246,6 @@ export async function initializeDatabase(reset) {
   }
   resolveInit();
 }
-
-initializeDatabase();
 
 /** @return {number} */
 function getInt(val) {
@@ -307,33 +323,20 @@ export function getScripts() {
   return [...aliveScripts];
 }
 
-const makeEnv = () => ({
-  depsMap: {},
-  [RUN_AT]: {},
-  [SCRIPTS]: [],
-});
-const STORAGE_ROUTES = {
-  [S_CACHE]: CACHE_KEYS,
-  [S_CODE]: IDS,
-  [S_REQUIRE]: REQ_KEYS,
-  [S_VALUE]: VALUE_IDS,
-};
-const STORAGE_ROUTES_ENTRIES = Object.entries(STORAGE_ROUTES);
-const notifiedBadScripts = new Set();
-
 /**
  * @desc Get scripts to be injected to page with specific URL.
  * @param {string} url
- * @param {boolean} isTop
+ * @param {number} area
  * @param {Array} [errors] - omit to enable EnvDelayed mode
  * @param {Object} [prevIds] - used by the popup to return an object with only new ids
  *   (disabled, newly installed, non-matching due to SPA navigation)
  * @return {VMInjection.EnvStart | VMInjection.EnvDelayed | Object | void }
  */
-export function getScriptsByURL(url, isTop, errors, prevIds) {
+export function getScriptsByURL(url, area, errors, prevIds) {
   if (testBlacklist(url)) return;
   const allIds = {};
   const isDelayed = !errors;
+  const isTop = area & AREA_TOP;
   /** @type {VMInjection.EnvStart} */
   let envStart;
   /** @type {VMInjection.EnvDelayed} */
@@ -342,12 +345,13 @@ export function getScriptsByURL(url, isTop, errors, prevIds) {
   testerBatch(errors || true);
   for (const script of aliveScripts) {
     const {
-      config: { enabled },
+      config: { enabled, [INCOGNITO]: incognito },
       custom,
       meta,
       props: { id },
     } = script;
     if ((prevIds ? id in prevIds : !enabled)
+    || incognito != null && !incognito !== !(area & AREA_INCOGNITO)
     || !((isTop || !(custom.noframes ?? meta.noframes)) && testScript(url, script))) {
       continue;
     }
@@ -482,19 +486,21 @@ export function notifyToOpenScripts(title, text, ids) {
 
 /**
  * @desc Get data for dashboard.
- * @return {Promise<{ scripts: VMScript[], cache: Object }>}
  */
-export async function getData({ id, ids, sizes }) {
-  if (id) ids = [id];
+export async function getData({ id, ids, num, sync }) {
   const res = {};
-  const scripts = getScriptsByIdsOrAll(ids);
-  scripts.forEach(inferScriptProps);
+  if (num) {
+    res.numbers = makeOptionsTabNumbers(aliveScripts, removedScripts);
+  } else {
+    const scripts = res[SCRIPTS] = getScriptsByIdsOrAll(ids || +id && [+id]);
+    scripts.forEach(inferScriptProps);
+    // Sizes are matched to scripts by index, so they have to come from the same list
+    res.sizes = scripts.map(getScriptSize);
+    if (scripts.length) res.cache = await getIconCache(scripts);
+  }
   res[kDownloads] = permissionDownloads;
-  res[SCRIPTS] = scripts;
-  // Sizes are matched to scripts by index, so they have to come from the same list
-  if (sizes) res.sizes = scripts.map(getScriptSize);
-  if (!id) res.cache = await getIconCache(scripts);
-  if (!id && sizes) res.sync = commands.SyncGetStates();
+  res[INCOGNITO] = incognitoAllowed;
+  if (sync) res.sync = commands.SyncGetStates();
   return res;
 }
 
@@ -529,9 +535,6 @@ async function getIconCache(scripts) {
   }
   return res;
 }
-
-/** Sizes of an id that no longer exists, e.g. hard-deleted while a UI still lists it */
-const NO_SIZES = [0, 0, 0, 0, 0];
 
 /**
  * @param {number[]} [ids]
@@ -600,15 +603,16 @@ export function checkRemove({ force } = {}) {
  * @param {DeepPartial<VMScript>} data
  */
 export async function updateScriptInfo(id, data) {
+  const enabled = data.config?.enabled;
   const script = scriptMap[id];
   // A toggle bumps the global clock so sync merges `config.enabled` like `position`:
   // last syncer wins by comparing global `lastModified` with the remote meta timestamp.
-  if (data.config?.enabled != null
-  && getInt(script.config.enabled) !== getInt(data.config.enabled)) {
+  if (enabled != null && getInt(enabled) !== getInt(script.config.enabled)) {
     updateLastModified();
   }
   for (const key in data) { // shallow merge
-    if (script[key]) Object.assign(script[key], data[key]);
+    const dst = script[key];
+    if (dst) data[key]::forEachEntry(([k, v]) => v == null ? delete dst[k] : dst[k] = v);
   }
   await Promise.all([
     storage.api.set({ [S_SCRIPT_PRE + id]: script }),
@@ -852,15 +856,14 @@ function formatHttpError(e) {
   return e && [e.status && `HTTP${e.status}`, e.url]::trueJoin(' ') || e;
 }
 
-let _vacuuming;
 /**
  * @param {Object} [data]
  * @return {Promise<{errors:string[], fixes:number}>}
  */
 export async function vacuum(data) {
-  if (_vacuuming) return _vacuuming;
+  if (vacuuming) return vacuuming;
   let resolveSelf;
-  _vacuuming = new Promise(r => { resolveSelf = r; });
+  vacuuming = new Promise(r => { resolveSelf = r; });
   const noFetch = data && [];
   const sizes = {};
   const result = {};
@@ -911,8 +914,6 @@ export async function vacuum(data) {
       status[key] = -1;
     }
   });
-  setScriptSizes(sizes);
-  if (__.MV3) flushSession(kScriptSizes, scriptSizes);
   getScriptsByIdsOrAll().forEach((script) => {
     const { meta, props } = script;
     const icon = script.custom.icon || meta.icon;
@@ -951,6 +952,7 @@ export async function vacuum(data) {
       }
     }
   });
+  setScriptSizes(sizes);
   if (keysToRemove.length) {
     await storage.api.remove(keysToRemove); // Removing `mod` before fetching
     await Promise.all(toFetch);
@@ -958,7 +960,7 @@ export async function vacuum(data) {
   if (noFetch && noFetch.length) {
     console.warn('Missing required resources. ' + kTryVacuuming, noFetch);
   }
-  _vacuuming = null;
+  vacuuming = null;
   result.fixes = toFetch.length + keysToRemove.length;
   resolveSelf(result);
   return result;

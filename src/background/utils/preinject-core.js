@@ -1,12 +1,16 @@
-import { noop, sendTabCmd } from '@/common';
+import { noop } from '@/common';
+import browser from '@/common/browser';
 import { executeScript, INJECTED_API_ID, INJECTED_DATA_ID } from '@/common/browser-scripts-api';
 import initCache from '@/common/cache';
 import {
-  __CODE, BLACKLIST, CACHE_KEYS, GLOB_ALL, kDownloadMode, kMainFrame, kSubFrame, REQ_KEYS, UNWRAP,
-  VALUE_IDS, XHR_COOKIE_RE,
+  __CODE, AREA_TOP, BLACKLIST, GLOB_ALL, kDownloadMode, kMainFrame, kSubFrame, kUseMenu,
+  UNWRAP, XHR_COOKIE_RE,
 } from '@/common/consts';
+import { extensionRoot } from '@/common/consts-ext';
+import { sendTabCmd } from '@/common/messaging';
 import { forEachEntry, objectSet } from '@/common/object';
 import { kGmDownloadViaApi, kPageMenuCommands } from '@/common/options-defaults';
+import { CACHE_KEYS, REQ_KEYS, VALUE_IDS } from './db';
 import { revokeBlobRules } from './dnr';
 import { markFailed } from './mcp-observe';
 import { clearNotifications } from './notifications';
@@ -16,10 +20,10 @@ import { onPermissionChanged, permissionDownloads } from './permissions';
 import { normalizeRealm, prepare, prepareXhrBlob } from './preinject-prepare';
 import { clearRequestsByTabId } from './requests';
 import { kSetCookie } from './requests-core';
-import { flushSession, skippedTabs } from './session-data';
+import { skippedTabs } from './session-data';
 import { S_CACHE_PRE, S_CODE_PRE, S_REQUIRE_PRE, S_SCRIPT_PRE, S_VALUE_PRE } from './storage';
 import { clearStorageCache } from './storage-cache';
-import { forEachTab, tabsOnRemoved } from './tabs';
+import { forEachTab, getArea, tabsOnRemoved } from './tabs';
 import { clearValueOpener } from './values';
 
 export let isApplied;
@@ -79,11 +83,7 @@ const resolveDataCodeStr = `(${(global, key, data) => {
     global[key] = data;
   }
 }})`;
-export const getKey = (url, isTop) => (
-  isTop ? url : `-${url}`
-);
-/** @param {chrome.webRequest.WebRequestDetails} info */
-export const isTopFrame = info => info.frameType === 'outermost_frame' || !info[kFrameId];
+export const getKey = (url, area) => area === AREA_TOP ? url : area + url;
 
 const OPT_HANDLERS = {
   [BLACKLIST]: cache.destroy,
@@ -185,16 +185,16 @@ function toggleFastForwardInject(enable) {
 /** @param {chrome.webRequest.WebRequestDetails} info */
 function onSendHeaders(info) {
   const { url, tabId } = info;
-  const isTop = isTopFrame(info);
-  const key = getKey(url, isTop);
+  const area = getArea(info);
+  const key = getKey(url, area);
   if (!cache.has(key) && !skippedTabs[tabId]) {
-    prepare(key, url, isTop);
+    prepare(key, url, area);
   }
 }
 
 /** @param {chrome.webRequest.WebRequestDetails} info */
 function onHeadersReceived(info) {
-  const key = getKey(info.url, isTopFrame(info));
+  const key = getKey(info.url, getArea(info));
   const bag = cache.get(key);
   // The INJECT data is normally already in cache if code and values aren't huge
   if (bag && !bag[FORCE_CONTENT] && bag[INJECT]?.[SCRIPTS] && !skippedTabs[info.tabId]) {
@@ -311,7 +311,6 @@ function detectStrictCsp(info, bag, response) {
 function onTabRemoved(id /* , info */) {
   clearFrameData(id, 0, true);
   delete skippedTabs[id];
-  if (__.MV3) flushSession(SKIP_SCRIPTS, skippedTabs);
 }
 
 function onTabReplaced(addedId, removedId) {

@@ -1,8 +1,6 @@
 <template>
   <div class="page-options">
-    <aside v-if="canRenderAside" :data-recycled="numbers[TAB_RECYCLE] ? '' : null">
-      <a v-if="SHOW_ERROR && store.error" v-text="store.error" :href="extensionDetailsUrl"
-         @click="updateTabWithChromeUrl"/>
+    <aside v-if="canRenderAside" :data-recycled="numbers[kTabRecycle] ? '' : null">
       <header>
         <img src="/public/images/icon128.png">
         <h1 class="hidden-sm" v-text="i18n('extName')"/>
@@ -21,25 +19,38 @@
     <keep-alive>
       <component :is="current.comp" class="tab"/>
     </keep-alive>
+    <div v-if="showBanner" ref="$banner" class="setup-banner flex center-items mr-1c">
+      <div class="flex-1">
+        <strong v-text="i18n('hintUserScriptsBanner')"/>
+        <div v-text="store.error"/>
+      </div>
+      <button v-text="i18n('buttonOpenExtensionDetails')" @click="openExtensionDetails"/>
+      <button v-text="i18n('buttonClose')" @click="bannerClosed = true"/>
+    </div>
   </div>
 </template>
 
 <script setup>
+import {
+  ROUTE_NEW_SCRIPT, TAB_ABOUT, TAB_RECYCLE, TAB_SCRIPTS, TAB_SETTINGS,
+} from '@/common/consts';
 import { computed, onMounted, ref, watch, watchEffect } from 'vue';
 import { extensionDetailsUrl } from '@/common/browser-scripts-api';
 import { i18n } from '@/common';
-import { keyboardService } from '@/common/keyboard';
-import { TAB_RECYCLE } from '@/common/safe-globals'; // explicit import for the template
+import { keyboardService, handleTabNavigation, isMacintosh } from '@/common/keyboard';
+import { sendCmdDirectly } from '@/common/messaging';
+import { route } from '@/common/router';
+import { makeOptionsTabNumbers } from '@/common/util';
 import { setLocationHash, store } from '../utils';
 import Installed from './tab-installed';
 import Settings from './tab-settings';
 import About from './tab-about';
 
-const SHOW_ERROR = __.MV3; // applying conditional compilation to the template
+const kTabRecycle = TAB_RECYCLE; // exposing an implicit global for template
 const i18nSettings = i18n('sideMenuSettings');
 const tabs = [
   {
-    name: SCRIPTS, comp: Installed,
+    name: TAB_SCRIPTS, comp: Installed,
     label: [
       i18n('sideMenuInstalled'),
       i18n('sideMenuScripts'),
@@ -59,24 +70,27 @@ const extName = i18n('extName');
 const conditionNotEdit = '!editScript';
 
 const current = computed(() => {
-  const name = store.route.paths[0];
+  const name = route.paths[0];
   return tabs.find(tab => tab.name === name) || tabs[0];
 });
 
-const numbers = computed(() => ({
-  [SCRIPTS]: store.scripts.length,
-  [TAB_RECYCLE]: store.removedScripts.length,
-}));
+const $banner = __.MV3 && ref();
+const bannerClosed = __.MV3 && ref();
+// Hidden in the editor, which fills the whole page
+const showBanner = __.MV3 && computed(() => store.error && !store.title && !bannerClosed.value);
+const numbers = computed(() =>
+  store.numbers ||
+  makeOptionsTabNumbers(store.scripts, store.removedScripts)
+);
 
 function updateContext() {
-  const isScriptsTab = current.value.name === SCRIPTS;
-  const { paths } = store.route;
+  const isScriptsTab = current.value.name === TAB_SCRIPTS;
+  const { paths } = route;
   keyboardService.setContext('editScript', isScriptsTab && paths[1]);
-  keyboardService.setContext('tabScripts', isScriptsTab && !paths[1]);
   keyboardService.setContext('showRecycle', current.value.name === TAB_RECYCLE);
 }
-function updateTabWithChromeUrl(evt) {
-  chrome.tabs.update({url: evt.target.href});
+function openExtensionDetails() {
+  chrome.tabs.update({ url: extensionDetailsUrl });
 }
 function switchTab(step) {
   const index = tabs.indexOf(current.value);
@@ -84,8 +98,31 @@ function switchTab(step) {
   setLocationHash(switchTo?.name || '');
 }
 
+if (__.MV3) {
+  /* Re-check after the user comes back from chrome://extensions, so the banner
+   * disappears as soon as "Allow User Scripts" is turned on. */
+  addEventListener('pageshow', async () => {
+    store.error = await sendCmdDirectly('GetInjectorError');
+  });
+  let /**@type{ResizeObserver}*/ resizeObserver;
+  let /**@type{CSSStyleDeclaration}*/ bodyStyle;
+  watch($banner, el => {
+    if (el) {
+      bodyStyle ||= document.body.style;
+      resizeObserver ||= new ResizeObserver(([entry]) => {
+        bodyStyle.setProperty('--banner-h', entry.target.offsetHeight + 'px');
+      });
+      resizeObserver.observe(el);
+    } else if (resizeObserver) {
+      bodyStyle.removeProperty('--banner-h');
+      resizeObserver.disconnect();
+      resizeObserver = null;
+    }
+  });
+}
+
 addEventListener('dragover', evt => {
-  if (store.route.hash !== TAB_SETTINGS
+  if (route.hash !== TAB_SETTINGS
     && /^application\/(zip|x-zip-compressed)$/.test(evt.dataTransfer.items[0]?.type)) {
     setLocationHash(TAB_SETTINGS);
   }
@@ -93,14 +130,14 @@ addEventListener('dragover', evt => {
 
 // Speedup and deflicker for initial page load:
 // skip rendering the aside when starting in the editor for a new script.
-const [name, tabFunc] = store.route.paths;
-const canRenderAside = ref(name !== SCRIPTS || (tabFunc !== '_new' && !Number(tabFunc)));
+const [name, tabFunc] = route.paths;
+const canRenderAside = ref(name !== TAB_SCRIPTS || tabFunc !== ROUTE_NEW_SCRIPT && !+tabFunc);
 
 watchEffect(() => {
   const { title } = store;
   document.title = title ? `${title} - ${extName}` : extName;
 });
-watch(() => store.route.paths, () => {
+watch(() => route.paths, () => {
   // First time showing the aside we need to tell v-if to keep it forever
   canRenderAside.value = true;
   updateContext();
@@ -114,6 +151,10 @@ onMounted(() => {
       condition: conditionNotEdit,
     }),
   ];
+  if (IS_FIREFOX && isMacintosh) disposeList.push(
+    keyboardService.register('tab', () => handleTabNavigation(1)),
+    keyboardService.register('s-tab', () => handleTabNavigation(-1)),
+  );
   keyboardService.enable();
   updateContext();
   return () => {

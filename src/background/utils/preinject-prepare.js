@@ -1,10 +1,12 @@
-import { getScriptName, getScriptPrettyUrl, getUniqId, leaseBlobUrl } from '@/common';
+import { getUniqId } from '@/common';
 import {
-  __CODE, CACHE_KEYS, HOMEPAGE_URL, kDownloadMode, KNOWN_INJECT_INTO, kOrigTag, kTag, META_STR,
-  METABLOCK_RE, NEWLINE_END_RE, PROMISE, TL_AWAIT, UNWRAP,
+  __CODE, AREA_TOP, HOMEPAGE_URL, ID_BAD_REALM, kDownloadMode, KNOWN_INJECT_INTO, kOrigTag,
+  kSessionId, kTag, META_STR, METABLOCK_RE, NEWLINE_END_RE, UNWRAP, VALUES,
 } from '@/common/consts';
 import { deepSize, forEachValue, mapEntry, objectPick } from '@/common/object';
-import { getScriptsByURL, kTryVacuuming } from './db';
+import { getScriptName, getScriptPrettyUrl } from '@/common/script';
+import { leaseBlobUrl } from '@/common/util';
+import { CACHE_KEYS, getScriptsByURL, kTryVacuuming, PROMISE } from './db';
 import { registerDnrBlob } from './dnr';
 import { inIncognitoContext } from './init';
 import {
@@ -67,7 +69,14 @@ export function prepareXhrBlob({ [kResponseHeaders]: responseHeaders, frameId, t
   }
 }
 
-export function prepare(cacheKey, url, isTop, isLate) {
+/**
+ * @param {string} cacheKey
+ * @param {string} url
+ * @param {number} area
+ * @param {boolean} [isLate]
+ */
+export function prepare(cacheKey, url, area, isLate) {
+  const isTop = area & AREA_TOP;
   const shouldExpose = isTop && url.startsWith('https://')
     ? expose[url.split('/', 3)[2]]
     : null;
@@ -78,7 +87,7 @@ export function prepare(cacheKey, url, isTop, isLate) {
   }
   const errors = [];
   // TODO: teach `getScriptEnv` to skip prepared scripts in cache
-  const env = getScriptsByURL(url, isTop, errors);
+  const env = getScriptsByURL(url, area, errors);
   const res = env || bagNoOp;
   cache.put(cacheKey, res); // must be called before prepareBag overwrites it synchronously
   if (env) {
@@ -89,6 +98,16 @@ export function prepare(cacheKey, url, isTop, isLate) {
   return res;
 }
 
+/**
+ * @param {string} cacheKey
+ * @param {string} url
+ * @param {boolean|number} isTop
+ * @param {boolean} isLate
+ * @param {VMInjection.EnvStart} env
+ * @param {Partial<VMInjection>} inject
+ * @param {string[]} errors
+ * @return {Promise<VMInjection.Bag>}
+ */
 async function prepareBag(cacheKey, url, isTop, isLate, env, inject, errors) {
   if (env[PROMISE]) await env[PROMISE];
   if (!isApplied) return; // the user disabled injection while we awaited
@@ -130,11 +149,16 @@ async function prepareBag(cacheKey, url, isTop, isLate, env, inject, errors) {
   return bag;
 }
 
+/**
+ * @param {extends VMInjection.Env} env
+ * @return {VMInjection.Script[]}
+ */
 export function prepareScripts(env) {
   env[PROMISE] = null; // let GC have it
   const scripts = env[SCRIPTS];
   let size = 0;
   for (let i = 0, script, key, id; i < scripts.length; i++) {
+    /** @type {VMInjection.Script} */
     script = scripts[i];
     id = script.id;
     if (!script[__CODE]) {
@@ -170,9 +194,9 @@ function prepareScript(script, env) {
   const pathMap = custom.pathMap || {};
   const wrap = !meta[UNWRAP];
   const wrapTryCatch = wrap && IS_FIREFOX; // FF doesn't show errors for content scripts
-  const { grant, [TL_AWAIT]: topLevelAwait } = meta;
+  const topLevelAwait = custom.topLevelAwait ?? meta.topLevelAwait;
   const startIIFE = topLevelAwait ? 'await(async' : '(';
-  const grantNone = grant.includes('none');
+  const grantNone = meta.grant.includes('none');
   const shouldUpdate = !!script.config.shouldUpdate;
   // Storing slices separately to reuse JS-internalized strings for code in our storage cache
   const injectedCode = [];

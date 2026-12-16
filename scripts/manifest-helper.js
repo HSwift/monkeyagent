@@ -35,6 +35,7 @@ function readManifest() {
       'debugger',
       'declarativeNetRequestWithHostAccess',
       !isProd && 'declarativeNetRequestFeedback',
+      'favicon',
       'identity',
       'offscreen',
       'publicSuffix',
@@ -42,6 +43,9 @@ function readManifest() {
       'webNavigation',
     ].filter(Boolean)))],
   });
+  else {
+    data.permissions.push('chrome://favicon/');
+  }
   return data;
 }
 
@@ -92,7 +96,7 @@ class ListBackgroundScriptsPlugin {
       const manifest = buildManifest();
       const bgId = 'background/index';
       const bgEntry = compilation.entrypoints.get(bgId);
-      const scripts = bgEntry.chunks.flatMap(c => [...c.files]);
+      const scripts = bgEntry.chunks.flatMap(c => [...c.files]).filter(f => f.endsWith('.js'));
       if (`${manifest.background.scripts}` !== `${scripts}`) {
         manifest.background.scripts = scripts;
         fs.writeFileSync(path,

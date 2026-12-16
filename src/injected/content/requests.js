@@ -1,4 +1,4 @@
-import { U8_fromBase64, UA_PROPS, UPLOAD } from '../util';
+import { kFileName, kXhrType, U8_fromBase64, UA_PROPS, UPLOAD } from '../util';
 import * as bridge from './bridge';
 import { createObjectURL, makeElem, makeSafeBlob, revokeObjectURL, sendCmd } from './util';
 
@@ -140,7 +140,10 @@ bridge.addBackgroundHandlers({
       await req.p;
     }
     if (IS_FIREFOX && req.dl) {
-      if (response) req[kResponse] = response;
+      if (response) {
+        req[kResponse] = response;
+        data[kResponse] = null;
+      }
       // fileName is usually sent both to main_frame (iframe's CSP sometimes block downloads)
       // or to the original frame if its main_frame doesn't have VM due to policies/settings.
       if (msg[kFileName]) download(req[kResponse], msg[kFileName]);

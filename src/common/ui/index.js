@@ -1,9 +1,10 @@
-import { createApp, h } from 'vue';
-import Modal from 'vueleton/lib/modal';
-import { trueJoin } from '@/common';
-import { i18n } from '@/common/util';
+import { createApp, h, reactive } from 'vue';
+import Modal from './modal';
 import Message from './message';
+import { i18n } from '@/common';
 import { VM_HOME } from '@/common/consts';
+import { extensionRoot, VM_PAGE } from '@/common/consts-ext';
+import { trueJoin } from '@/common/string';
 
 /** Showing unexpected errors in UI so that the users can notify us */
 global.onerror = global.onunhandledrejection = showUnhandledError;
@@ -20,7 +21,7 @@ export function showUnhandledError(a, b, c, d, err = a?.reason || a) {
       : `${err}`,
   ]::trueJoin('\n\n').trim().split(extensionRoot).join('');
   const height = fontSize * (calcRows(text) + 1) + 'px';
-  const parent = document.body || docElem;
+  const parent = document.body || document.documentElement;
   el.id = id;
   el.readOnly = true;
   // using an inline style because we don't know if our CSS is loaded at this stage
@@ -46,8 +47,32 @@ export function showUnhandledError(a, b, c, d, err = a?.reason || a) {
   parent.appendChild(el);
 }
 
+/**
+ * @param {import('vue').Component} childComponent
+ * @param {Object} [props] - props for Modal
+ * @return {{ close: () => void }}
+ */
+export function showModal(childComponent, props) {
+  const container = document.createElement('div');
+  const data = reactive({
+    ...props,
+    show: true,
+    onClose: () => { data.show = false; },
+    onAfterLeave: () => {
+      app.unmount();
+      container.remove();
+    },
+  });
+  const app = createApp({
+    render: () => h(Modal, data, () => [h(childComponent)]),
+  });
+  document.body.append(container);
+  app.mount(container);
+  return { close: data.onClose };
+}
+
 export function showMessage(message) {
-  const modal = Modal.show(() => h(Message, {
+  const modal = showModal(() => h(Message, {
     message,
     onDismiss() {
       modal.close();
@@ -157,11 +182,10 @@ function vFocusFactory() {
  * ```
  */
 export const vFocus = vFocusFactory();
-export const isTouch = 'ontouchstart' in document;
-export const docElem = document.documentElement;
 export const getActiveElement = () => document.activeElement;
 /** @param {MouseEvent|KeyboardEvent} e */
 export const hasKeyModifiers = e => e.shiftKey || e.ctrlKey || e.metaKey || e.altKey;
+export const showErrorMessage = err => showMessage({ text: err.message || err });
 export const externalEditorInfoUrl =
   VM_HOME + 'posts/how-to-edit-scripts-with-your-favorite-editor/';
 export const EXTERNAL_LINK_PROPS = {
@@ -189,7 +213,7 @@ if (getAsFileSystemHandle) {
     // Some apps provide the file's URL in a text dataTransfer item.
     const url = evt.dataTransfer.getData('text');
     const handle = await item::getAsFileSystemHandle();
-    const isNewWindow = hasKeyModifiers(evt) || location.pathname !== path;
+    const isNewWindow = VM_PAGE !== 'c' || hasKeyModifiers(evt);
     const wnd = isNewWindow ? window.open(path) : window;
     // Transfer the handle to the new window (required in some versions of Chrome)
     const structuredClone = isNewWindow && wnd.structuredClone; // Chrome 98+

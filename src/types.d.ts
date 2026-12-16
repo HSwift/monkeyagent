@@ -193,6 +193,7 @@ declare type VMBadgeData = {
 declare interface VMScript {
   config: {
     enabled: NumBool;
+    incognito?: NumBoolNull;
     removed: NumBool;
     httpOnly: NumBool;
     /** 2 = allow updates and local edits */
@@ -225,6 +226,7 @@ declare interface VMScript {
     runAt?: VMScriptRunAt;
     /** @since v2.36 */
     tag?: string[];
+    topLevelAwait?: boolean;
   };
   meta: {
     author?: string;
@@ -267,9 +269,10 @@ declare interface VMScript {
 }
 
 declare interface UIScriptCache {
+  allSites: boolean | null;
   code?: string;
   desc: string;
-  lowerName: string;
+  localeName: string;
   /** Name search result for highlighting the match */
   marks?: RegExpExecArray[] & { tail: string };
   name: string;
@@ -288,6 +291,21 @@ declare interface UIScript extends VMScript {
   $canUpdate: 1 | -1 | void;
   safeIcon: string | null;
   noIcon: '' | null;
+}
+
+declare interface UIScriptPopup extends VMScript {
+  id: number;
+  excludes?: [string, {}];
+  failed: boolean;
+  grantless?: string;
+  more: boolean;
+  name: string;
+  pageUrl: string;
+  runs: boolean;
+  runAt?: number;
+  sizeNum: number;
+  syntax: boolean;
+  upd?: string;
 }
 
 declare interface VMScriptSourceOptions extends DeepPartial<Omit<VMScript, 'inferred'>> {
@@ -365,6 +383,7 @@ declare namespace VMInjection {
     require: StringMap;
     runAt: { [id: string]: RunAt };
     scripts: VMScript[];
+    size?: number;
     value: { [scriptId: string]: StringMap };
     valueIds: number[];
   }
@@ -416,6 +435,7 @@ declare namespace VMInjection {
     metaStr: (string|number)[];
     pathMap: StringMap;
     runAt?: RunAt;
+    size?: number;
     values?: StringMap;
   }
 }
@@ -481,6 +501,13 @@ declare type VMMessageTargetFrame = { frameId?: number } | { documentId?: string
  */
 declare type VMTopRenderMode = 0 | 1 | 2 | 3 | 4;
 
+declare type VMScriptSortMode = string
+  | 'exec' | 'exec-'
+  | 'alpha' | 'alpha-'
+  | 'author' | 'author-'
+  | 'update' | 'update-'
+  | 'visit' | 'visit-';
+
 declare var __: {
   BG: boolean,
   CODEMIRROR_THEMES: string;
@@ -491,6 +518,7 @@ declare var __: {
   MV3: boolean;
   INIT_FUNC_NAME: string;
   INJECTED: boolean;
+  OFFSCREEN: boolean;
   /** e.g. /public/lib/ */
   PUBLIC_LIB: string,
   SW: boolean;
@@ -502,6 +530,7 @@ declare var __: {
   SYNC_ONEDRIVE_CLIENT_ID: string,
   TEST: boolean,
   VM_VER: string,
+  VM_VER_COMMIT: string,
   /** injected-web or zip-worker */
   WEB: boolean,
 };

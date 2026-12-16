@@ -15,7 +15,7 @@
         </div>
       </nav>
       <div class="edit-name text-center ellipsis flex-1">
-        <span class="subtle" v-if="script.config.removed" v-text="i18n('headerRecycleBin') + ' / '"/>
+        <span class="subtle" v-if="readOnly" v-text="i18n('headerRecycleBin') + ' / '"/>
         {{scriptName}}
       </div>
       <p v-if="frozen && nav === 'code'" v-text="i18n('readonly')"
@@ -104,25 +104,31 @@
 import Icon from '@/common/ui/icon';
 import IconCopy from '~icons/mdi/content-copy';
 import IconPaste from '~icons/mdi/content-paste';
+import { browserWindows, debounce, getUniqId, i18n, isEmpty } from '@/common';
 import {
-  browserWindows, getUniqId,
-  debounce, formatByteLength, getScriptName, getScriptUpdateUrl, i18n, isEmpty,
-  nullBool2string, sendCmdDirectly, trueJoin,
-} from '@/common';
-import { ERR_BAD_PATTERN, VM_DOCS_MATCHING, VM_HOME, kOrigTag, kTag } from '@/common/consts';
+  ERR_BAD_PATTERN, FMT_SIZE_KB_MB, INCOGNITO, VM_DOCS_MATCHING, VM_HOME, kOrigTag, kTag,
+  TAB_SCRIPTS,
+} from '@/common/consts';
 import { deepCopy, deepEqual, objectPick } from '@/common/object';
 import { externalEditorInfoUrl, focusMe, getActiveElement, showMessage } from '@/common/ui';
 import { keyboardService } from '@/common/keyboard';
+import { sendCmdDirectly } from '@/common/messaging';
 import options from '@/common/options';
 import { getUnloadSentry } from '@/common/router';
-import { isGmStorageGranted } from '@/common/script';
+import { getScriptName, getScriptUpdateUrl, isGmStorageGranted } from '@/common/script';
+import { nullBool2string } from '@/common/string';
 import { EXTERNAL_LINK_PROPS } from '@/common/ui';
+import { formatByteLength } from '@/common/util';
 import {
   kDownloadURL, kExclude, kExcludeMatch, kHomepageURL, kIcon, kInclude, kMatch, kName, kOrigExclude, kOrigExcludeMatch,
   kOrigInclude, kOrigMatch, kUpdateURL, kComment,
 } from '../../utils';
 
 const EXTERNALS = 'externals';
+const CONFIG_NUMBOOL = [
+  'notifyUpdates',
+  INCOGNITO,
+];
 const CUSTOM_PROPS = {
   [kComment]: '',
   [kName]: '',
@@ -154,6 +160,12 @@ const CUSTOM_ENUM = [
   RUN_AT,
 ];
 const toEnum = val => val || null; // `null` removes the prop from script object
+const CUSTOM_NUMBOOL = [
+  'noframes',
+  'topLevelAwait',
+];
+/** @return { 0 | 1 | null } */
+const stringToNullBool = val => val ? +val : null;
 const K_PREV_PANEL = 'Alt-PageUp';
 const K_NEXT_PANEL = 'Alt-PageDown';
 const compareString = (a, b) => (a < b ? -1 : a > b);
@@ -173,7 +185,7 @@ const reHASH = /#/;
 
 <script setup>
 import { computed, nextTick, onActivated, onDeactivated, onMounted, ref, watch } from 'vue';
-import { FMT_SIZE_KB_MB } from '@/common/consts';
+import { trueJoin } from '@/common/string';
 import VmCode from '@/common/ui/code';
 import VmExternals from '@/common/ui/externals';
 import LocaleGroup from '@/common/ui/locale-group';
@@ -186,7 +198,7 @@ import VmHelp from './help';
 let CM;
 let $codeComp;
 let disposeList;
-let savedCopy;
+let savedCopy, saving;
 let shouldSavePositionOnSave;
 let portId, depsDone, depsTotal;
 
@@ -196,7 +208,6 @@ const props = defineProps({
   /** @type {VMScript} */
   initial: Object,
   initialCode: String,
-  readOnly: Boolean,
 });
 
 const $code = ref();
@@ -257,6 +268,7 @@ const navItems = computed(() => {
     help: '?',
   };
 });
+const readOnly = computed(() => !!props.initial.config.removed);
 const scriptName = computed(() => (store.title = getScriptName(script.value)));
 const toggleUnloadSentry = getUnloadSentry(null, () => CM.focus());
 
@@ -270,28 +282,23 @@ watch(canSave, val => {
   keyboardService.setContext('canSave', val);
 });
 watch(codeDirty, onDirty);
-watch(script, onScript);
-
-{
-  // The eslint rule is bugged as this is a block scope, not a global scope.
-  const src = props.initial;
-  const initialCode = code.value = props.initialCode;
-  script.value = deepCopy(src);
-  sendCmdDirectly('ParseMetaErrors', initialCode).then(res => {
+watch(() => props.initial, src => {
+  sendCmdDirectly('ParseMetaErrors', code.value = props.initialCode).then(res => {
     errors.value = res;
   });
-  watch(() => script.value.config, onChange, { deep: true });
-  watch(() => script.value.custom, onChange, { deep: true });
-  watch(() => src.error, error => {
-    // usually errors for resources
-    if (error) showMessage({ text: `${src.message}\n\n${error}` });
-  });
-  watch(() => src.config.enabled, val => {
-    // script was toggled externally in the popup/dashboard/sync
-    script.value.config.enabled = val;
-    if (savedCopy) savedCopy.config.enabled = val;
-  });
-}
+  onScript(deepCopy(src));
+}, { immediate: true });
+watch(() => script.value.config, onChange, { deep: true });
+watch(() => script.value.custom, onChange, { deep: true });
+watch(() => props.initial.error, error => {
+  // usually errors for resources
+  if (error) showMessage({ text: `${props.initial.message}\n\n${error}` });
+});
+watch(() => props.initial.config.enabled, val => {
+  // script was toggled externally in the popup/dashboard/sync
+  script.value.config.enabled = val;
+  if (savedCopy) savedCopy.config.enabled = val;
+});
 
 onMounted(() => {
   $codeComp = $code.value;
@@ -322,7 +329,6 @@ onActivated(() => {
 });
 
 onDeactivated(() => {
-  store.tags =
   store.title = null;
   toggleUnloadSentry(false);
   disposeList?.forEach(dispose => dispose());
@@ -337,12 +343,11 @@ async function clipboardPaste() {
   CM.replaceRange(await navigator.clipboard.readText(), {line: 0, ch: 0}, {line: 1e99, ch: 0}, 'paste');
 }
 async function save() {
-  if (!canSave.value) return;
+  if (saving || !canSave.value) return;
+  saving = true;
   if (shouldSavePositionOnSave) savePosition();
   const scr = script.value;
   const { config, custom } = scr;
-  const { notifyUpdates } = config;
-  const { noframes } = custom;
   try {
     const id = scr.props.id;
     const res = await sendCmdDirectly('ParseScript', {
@@ -351,14 +356,14 @@ async function save() {
       config: {
         enabled: +config.enabled,
         httpOnly: +config.httpOnly,
-        notifyUpdates: notifyUpdates ? +notifyUpdates : null, // 0, 1, null
         shouldUpdate: collectShouldUpdate(config), // 0, 1, 2
+        ...objectPick(config, CONFIG_NUMBOOL, stringToNullBool),
       },
       custom: {
         ...objectPick(custom, Object.keys(CUSTOM_PROPS), toProp),
         ...objectPick(custom, CUSTOM_LISTS, toList),
         ...objectPick(custom, CUSTOM_ENUM, toEnum),
-        noframes: noframes ? +noframes : null,
+        ...objectPick(custom, CUSTOM_NUMBOOL, stringToNullBool),
       },
       // User created scripts MUST be marked `isNew` so that
       // the backend is able to check namespace conflicts,
@@ -371,17 +376,16 @@ async function save() {
     const newId = res.where.id;
     const newScript = res.update;
     CM.markClean();
-    codeDirty.value = false; // triggers onDirty which sets canSave
-    canSave.value = false; // ...and set it explicitly in case codeDirty was false
-    frozenNote.value = false;
     errors.value = res.errors;
+    codeDirty.value = canSave.value = frozenNote.value = false;
     newScript.$cache = scr.$cache; // retains kStorageSize, the rest will be updated in initScript later
-    script.value = newScript; // triggers onScript+onChange to handle the new `meta` and `props`
-    if (newId && !id) history.replaceState(null, scriptName.value, `${ROUTE_SCRIPTS}/${newId}`);
+    onScript(newScript);
+    if (newId && !id) history.replaceState(null, scriptName.value, `#${TAB_SCRIPTS}/${newId}`);
     fatal.value = null;
   } catch (err) {
     fatal.value = err.message.split('\n');
   }
+  saving = false;
 }
 function close(entirely) {
   if (!entirely && nav.value !== 'code') {
@@ -412,13 +416,13 @@ function onChange(evt) {
   const { removed } = config;
   const remote = scr._remote = !!getScriptUpdateUrl(scr);
   const remoteMode = remote && collectShouldUpdate(config);
-  const fz = !!(removed || remoteMode === 1 || props.readOnly);
+  const fz = !!(removed || remoteMode === 1 || readOnly.value);
   frozen.value = fz;
   frozenNote.value = !removed && (fz || remoteMode >= 1);
   if (!removed && evt) onDirty();
 }
 function onDirty() {
-  canSave.value = codeDirty.value || !deepEqual(script.value, savedCopy);
+  if (!saving) canSave.value = codeDirty.value || !deepEqual(script.value, savedCopy);
 }
 function onScript(scr) {
   const { custom, config } = scr;
@@ -428,8 +432,9 @@ function onScript(scr) {
   config.enabled = !!config.enabled;
   config.httpOnly = !!config.httpOnly;
   config.shouldUpdate = !!shouldUpdate;
-  config.notifyUpdates = nullBool2string(config.notifyUpdates);
-  custom.noframes = nullBool2string(custom.noframes);
+  for (const key of CONFIG_NUMBOOL) {
+    config[key] = nullBool2string(config[key]);
+  }
   // Adding placeholders for any missing values so deepEqual can work properly
   for (const key in CUSTOM_PROPS) {
     if (custom[key] == null) custom[key] = CUSTOM_PROPS[key];
@@ -442,6 +447,10 @@ function onScript(scr) {
     // Adding a new row so the user can click it and type, just like in an empty textarea.
     custom[key] = val ? `${val.join('\n')}${val.length ? '\n' : ''}` : '';
   }
+  for (const key of CUSTOM_NUMBOOL) {
+    custom[key] = nullBool2string(custom[key]);
+  }
+  script.value = scr;
   onChange();
   if (!config.removed) savedCopy = deepCopy(scr);
 }

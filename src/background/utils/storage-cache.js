@@ -1,12 +1,14 @@
-import { ensureArray, ignoreChromeErrors, isEmpty, keepAlive } from '@/common';
+import { ignoreChromeErrors, isEmpty, keepAlive } from '@/common';
 import initCache from '@/common/cache';
-import { INFERRED, WATCH_STORAGE } from '@/common/consts';
+import { cmdUndoImport, INFERRED, WATCH_STORAGE } from '@/common/consts';
 import { deepCopy, deepCopyDiff, deepSize, forEachEntry } from '@/common/object';
+import { ensureArray } from '@/common/util';
 import { S_MSG_IN, S_MSG_OUT } from './broadcast';
 import { dbKeys, initializeDatabase, sizesPrefixRe } from './db';
+import { onRuntimeConnect } from './events';
 import { incognitoAllowed, init } from './init';
 import { scriptSiteVisited, updateScriptMap } from './script';
-import { flushSession, kScriptSizes, scriptSizes } from './session-data';
+import { scriptSizes } from './session-data';
 import storage, {
   fireStorageChanged, S_MOD_PRE, S_SCRIPT_PRE, S_VALUE, S_VALUE_PRE,
 } from './storage';
@@ -48,7 +50,7 @@ export const cachedStorageApi = storage.api = {
 
   async get(keys) {
     const res = {};
-    cache.batch(true);
+    const start = cache.batch(true);
     keys = keys?.filter(key => {
       const cached = cache.get(key);
       const ok = cached !== undefined;
@@ -58,7 +60,25 @@ export const cachedStorageApi = storage.api = {
     if (!keys || keys.length) {
       let lifetime, id;
       if (!keys) lifetime = TTL_SKIM; // DANGER! Must be `undefined` otherwise.
-      (await api.get(keys))::forEachEntry(([key, val]) => {
+      const data = await api.get(keys);
+      for (const key of keys || Object.keys(data)) {
+        // Using the newer data cached by set() and onChanged while we were reading.
+        // This also includes the keys that are not on the disk yet.
+        let val = cache._data.get(key);
+        if (val && val.time >= start) {
+          res[key] = deepCopy(val.value);
+          continue;
+        }
+        // Skipping the stale `val` of a key that was removed during the read
+        if (dbKeys.get(key) === 0) {
+          continue;
+        }
+        // Remembering a non-existent key to avoid reading it later
+        if (keys && !hasOwnProperty(data, key)) {
+          dbKeys.set(key, 0);
+          continue;
+        }
+        val = data[key];
         res[key] = val;
         dbKeys.set(key, 1);
         cache.put(key, deepCopy(val), lifetime);
@@ -67,8 +87,7 @@ export const cachedStorageApi = storage.api = {
         } else if (key.startsWith(S_MOD_PRE) && (id = +key.slice(S_MOD_PRE.length))) {
           scriptSiteVisited[id] = val;
         }
-      });
-      keys?.forEach(key => !hasOwnProperty(res, key) && dbKeys.set(key, 0));
+      }
     }
     cache.batch(false);
     return res;
@@ -92,10 +111,13 @@ export const cachedStorageApi = storage.api = {
           valuesToFlush[key] = copy;
         } else {
           toWrite[key] = val;
-          if (key.startsWith(S_SCRIPT_PRE) && updateScriptMap(key, val) && val[INFERRED]) {
-            delete (toWrite[key] = { ...val })[INFERRED];
+          if (key.startsWith(S_SCRIPT_PRE)) {
+            if (updateScriptMap(key, val) && val[INFERRED]) {
+              delete (toWrite[key] = { ...val })[INFERRED];
+            }
+          } else {
+            updateScriptSizeContributor(key, val);
           }
-          updateScriptSizeContributor(key, val);
         }
       }
     });
@@ -116,8 +138,9 @@ export const cachedStorageApi = storage.api = {
         if (storage[S_VALUE].toId(key)) {
           valuesToFlush[key] = null;
           ok = false;
+        } else if (key.startsWith(S_SCRIPT_PRE)) {
+          updateScriptMap(key);
         } else {
-          if (key.startsWith(S_SCRIPT_PRE)) updateScriptMap(key);
           updateScriptSizeContributor(key);
         }
       }
@@ -144,17 +167,19 @@ if (!__.MV3) global[WATCH_STORAGE] = fn => {
       const val = changes[key] = changes[key].newValue;
       const exists = val !== undefined ? 1 : 0;
       if (key !== S_MSG_IN && key !== S_MSG_OUT) {
-        if (exists) cache.put(key, val); else cache.del(key);
+        if (exists) cache.put(key, deepCopy(val)); else cache.del(key);
+        (key.startsWith(S_SCRIPT_PRE) ? updateScriptMap : updateScriptSizeContributor)(key, val);
         dbKeys.set(key, exists);
       }
     }
     fireStorageChanged(keys, changes);
   })
 );
-browser.runtime.onConnect.addListener(port => {
-  if (port.name === 'undoImport') return undoImport(port);
-  if (!port.name.startsWith(WATCH_STORAGE)) return;
-  const { id, cfg, tabId } = JSON.parse(port.name.slice(WATCH_STORAGE.length));
+onRuntimeConnect[cmdUndoImport] = (arg, port) => {
+  undoImport(port);
+};
+onRuntimeConnect[WATCH_STORAGE] = (arg, port) => {
+  const { id, cfg, tabId } = JSON.parse(arg);
   const fn = id ? watchers[id] : port.postMessage.bind(port);
   const resolve = __.MV3 && keepAlive();
   watchStorage(fn, cfg);
@@ -164,7 +189,7 @@ browser.runtime.onConnect.addListener(port => {
     delete watchers[id];
     if (__.MV3) resolve();
   });
-});
+};
 
 function watchStorage(fn, cfg, state = true) {
   if (state && !valuesToWatch) {
@@ -196,7 +221,6 @@ async function updateScriptSizeContributor(key, val) {
     if (size === 2 && area[0] === S_VALUE_PRE) {
       scriptSizes[key] = 0; // don't count an empty {}
     }
-    if (__.MV3) flushSession(kScriptSizes, scriptSizes);
   }
 }
 

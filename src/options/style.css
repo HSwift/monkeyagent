@@ -46,8 +46,8 @@ html:not(.narrow) {
   aside {
     position: fixed;
     left: 0;
-    width: 14rem;
-    bottom: 0;
+    width: $asideWidth;
+    bottom: var(--banner-h, 0);
     flex-flow: column;
     padding: 1rem;
     border-width: 0 1px 0 0;
@@ -55,10 +55,8 @@ html:not(.narrow) {
       flex-flow: column;
       align-items: flex-end;
     }
-    header:first-child { /* when no error */
-      padding-top: 4rem;
-    }
     header {
+      padding-top: 4rem;
       padding-bottom: .75em;
       border-bottom: 1px solid var(--fill-3);
       margin-bottom: 1.5em;
@@ -66,9 +64,6 @@ html:not(.narrow) {
     img {
       width: 5rem;
       height: 5rem;
-      a + header & {
-        filter: invert(1);
-      }
     }
     [data-num-scripts="0"]::before {
       visibility: hidden;
@@ -87,6 +82,19 @@ html:not(.narrow) {
     }
   }
 }
+.setup-banner {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1001; /* above the aside */
+  padding: .5rem 1rem;
+  color: #fff;
+  background: #e70000;
+  @media (prefers-color-scheme: dark) {
+    background: darkred;
+  }
+}
 .text-red {
   color: red;
 }
@@ -99,13 +107,16 @@ section {
     margin-bottom: .3rem;
   }
 }
-[open] > .h3,
+details > .h3,
 section > h3 {
-  background: linear-gradient(to right, var(--hbg, var(--fill-1)), transparent);
-  border-top: $sectionBorder;
-  line-height: 2;
+  line-height: 3;
   padding: 0 $tabPadX;
-  margin: -$tabPadTopY -$tabPadX calc($tabPadY * .75) !important;
+  margin: calc($tabPadTopY * -.75) -$tabPadX $tabPadY !important;
+}
+details[open] > .h3,
+section > h3 {
+  border-top: $sectionBorder;
+  background: linear-gradient(to right, var(--hbg, var(--fill-1)), transparent);
 }
 textarea:not([rows="1"]):not(.h100) {
   resize: vertical;
@@ -116,17 +127,22 @@ textarea:not([rows="1"]):not(.h100) {
   .tab-settings[data-show-advanced=true] {
     columns: 2;
     column-gap: calc(2 * $tabPadX);
-    details {
+    details,
+    > section {
       break-inside: avoid;
     }
   }
 }
 .tab {
   position: relative;
-  margin-left: 14rem;
-  padding: $tabPadTopY $tabPadX 0;
+  margin-left: $asideWidth;
+  padding: $tabPadTopY $tabPadX var(--banner-h, 0);
   // overflow-y: auto;
   background: var(--bg);
+}
+
+.unset {
+  color: var(--fill-3);
 }
 
 .vl-modal {

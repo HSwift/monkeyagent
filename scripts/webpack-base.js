@@ -1,21 +1,24 @@
 const { resolve } = require('path');
 const InlineConstantExportsPlugin = require('@automattic/webpack-inline-constant-exports-plugin');
-const escapeStringRegexp = require('escape-string-regexp').default;
 const { alias, extensions, isProd, DIST } = require('./common');
 const { getBrowserTargets } = require('./manifest-helper');
 const minimizer = isProd && require('./webpack-minimizer');
+require('./webpack-simplify-output');
 
 const PUBLIC_LIB = '/public/lib';
 const sharedPlugins = [
+  /* Inlining strings of any length (webpack's own hardcoded limit is a meagre 6 chars/digits)
+   * to avoid runtime getters in webpack runtime, which is wasteful conceptually and super annoying
+   * when debugging; moreover our strings are either rather short or used once per chunk anyway. */
   new InlineConstantExportsPlugin([
-    RegExp(`/(${[
-      'consts.js',
-      'consts-sync.js',
-      'utils/dnr.js',
-      'utils/on-installed.js',
-      'utils/storage.js',
-    ].map(escapeStringRegexp).join('|')
-    })$`.replaceAll('/', String.raw`[/\\]`)),
+    RegExp(`src/(${[
+      'common/consts[^.]*',
+      'common/options-defaults',
+      'background/utils/dnr',
+      'background/utils/on-installed',
+      'background/utils/storage',
+    ].join('|')
+    })\\.js$`.replaceAll('/', String.raw`[/\\]`)),
   ]),
 ];
 /** @param {Array<string|RegExp>} items */
@@ -26,7 +29,9 @@ const makePathTester = items => RegExp(
 const getBaseConfig = (page) => /** @type {import('webpack/types').Configuration} */({
   mode: isProd ? 'production' : 'development',
   target: 'browserslist:' + getBrowserTargets(),
-  devtool: isProd ? false : page.startsWith('injected') ? 'inline-source-map' : 'source-map',
+  devtool: isProd && !+process.env.DEBUG
+    ? false
+    : `${page.startsWith('injected') ? 'inline-' : ''}source-map`,
   experiments: { css: !page, html: !page },
   infrastructureLogging: {
     progress: 'auto',
@@ -66,7 +71,7 @@ const getBaseConfig = (page) => /** @type {import('webpack/types').Configuration
         test: /\.m?[jt]sx?$/,
         loader: 'babel-loader',
         exclude: file => /node_modules/.test(file) &&
-          !/vueleton|@vue[/\\]shared|@usync|@violentmonkey/.test(file),
+          !/@vue[/\\]shared|@usync|@violentmonkey/.test(file),
       },
       // CSS including .module.css
       {
@@ -98,16 +103,6 @@ const getBaseConfig = (page) => /** @type {import('webpack/types').Configuration
           experimentalInlineMatchResource: true,
         },
       },
-      // Patch fflate to expose file timestamp
-      {
-        test: /fflate/,
-        loader: 'string-replace-loader',
-        options: {
-          search: / size: sc,/g,
-          replace: '$& time: b4(data,o+12),',
-          strict: true,
-        }
-      },
     ],
   },
   optimization: {
@@ -121,6 +116,7 @@ const getBaseConfig = (page) => /** @type {import('webpack/types').Configuration
         codemirror: {
           name: PUBLIC_LIB.slice(1) + '/codemirror',
           test: makePathTester([
+            'cm5-css-mode-mod',
             '/codemirror',
             '/src/common/ui/code.*css$',
           ]),
@@ -136,7 +132,9 @@ const getBaseConfig = (page) => /** @type {import('webpack/types').Configuration
             '/@violentmonkey/shortcut',
             '/@?vue',
           ]),
-          chunks: 'all',
+          chunks: c => ![
+            'background/index', // uses only 7kB of 180k common-ui chunk
+          ].includes(c.name),
           enforce: true,
         },
       },

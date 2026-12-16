@@ -1,12 +1,14 @@
-import { getActiveTab, sendTabCmd } from '@/common';
-import { CACHE_KEYS, kDownloadMode, PROMISE } from '@/common/consts';
+import { getActiveTab } from '@/common';
+import browser from '@/common/browser';
+import { AREA_INCOGNITO, AREA_TOP, kDownloadMode, kLogCapture, VALUES } from '@/common/consts';
+import { sendTabCmd } from '@/common/messaging';
 import { deepCopy } from '@/common/object';
-import { getScriptsByURL } from './db';
+import { CACHE_KEYS, getScriptsByURL, PROMISE } from './db';
 import { setBadge } from './icon';
 import { addOwnCommands, addPublicCommands } from './init';
 import { clearNotifications } from './notifications';
 import { addMenuConfig, setMenus } from './page-menu-commands';
-import { popupTabs } from './popup-tracker';
+import { popupPorts } from './popup-tracker';
 import {
   cache, clearFrameData, contentScriptsAPI, CSAPI_REG, downloadMode, getKey, injectContentRealm,
   isApplied, propsToClear, unregisterScript,
@@ -14,13 +16,13 @@ import {
 import { prepare, prepareScripts, triageRealms } from './preinject-prepare';
 import { reifyRequests } from './requests';
 import { updateVisitedTime } from './script';
-import { flushSession, skippedTabs } from './session-data';
+import { skippedTabs } from './session-data';
 import {
   onStorageChanged, S_CACHE, S_REQUIRE_PRE, S_SCRIPT_PRE, S_VALUE, S_VALUE_PRE,
 } from './storage';
-import { getFrameDocId, getFrameDocIdAsObj } from './tabs';
+import { getFrameArea, getFrameDocId, getFrameDocIdAsObj } from './tabs';
 import { addValueOpener, reifyValueOpener } from './values';
-import { recordScripts, markRun, startLoad, isActive } from './mcp-observe';
+import { recordScripts, markRun, startLoad, active as mcpActive } from './mcp-observe';
 import { hasGrant } from './mcp-grants';
 import { startDocument } from './mcp-execution';
 
@@ -29,40 +31,43 @@ addOwnCommands({
 });
 
 addPublicCommands({
-  /** @return {Promise<VMInjection>} */
+  /**
+   * @param {{}} opts
+   * @param {chrome.runtime.MessageSender} src
+   * @return {Promise<VMInjection>}
+   */
   async GetInjected({ url, [FORCE_CONTENT]: forceContent, done }, src) {
     const { tab, [kFrameId]: frameId, [kTop]: isTop } = src;
+    // MV2 bg context is in spanning incognito mode and serves both normal and incognito tabs
+    const { id: tabId, incognito } = tab;
     const frameDoc = getFrameDocId(isTop, src[kDocumentId], frameId);
-    const tabId = tab.id;
-    const mcp = isActive() && hasGrant(tabId) && startDocument(tabId, frameId);
+    const mcp = mcpActive && hasGrant(tabId) && startDocument(tabId, frameId);
     if (!url) url = src.url || tab.url;
     clearFrameData(tabId, frameDoc);
     let skip = skippedTabs[tabId];
     if (skip > 0) { // first time loading the tab after skipScripts was invoked
       if (isTop) {
         skippedTabs[tabId] = -1; // keeping a phantom for future iframes in this page
-        if (__.MV3) flushSession(SKIP_SCRIPTS, skippedTabs);
       }
-      if (popupTabs[tabId]) sendPopupShown(tabId, frameDoc);
+      if (popupPorts.has(tabId)) sendPopupShown(tabId, frameDoc);
       return { [INJECT_INTO]: SKIP_SCRIPTS };
     }
     if (skip) {
       delete skippedTabs[tabId]; // deleting the phantom as we're in a new page
-      if (__.MV3) flushSession(SKIP_SCRIPTS, skippedTabs);
     }
-    const bagKey = getKey(url, isTop);
-    const bagP = cache.get(bagKey) || prepare(bagKey, url, isTop, true);
+    const area = (isTop ? AREA_TOP : 0) +
+      (!__.MV3 && /* separate incognito bg */ incognito ? AREA_INCOGNITO : 0);
+    const bagKey = area === AREA_TOP ? url : area + url;
+    const bagP = cache.get(bagKey) || prepare(bagKey, url, area, true);
     const bag = bagP[INJECT] ? bagP : await bagP[PROMISE];
     /** @type {VMInjection} */
     const inject = bag[INJECT];
     const scripts = inject[SCRIPTS];
-    const observing = isActive();
-    const granted = observing && hasGrant(tabId);
     // A top-level document is a new load for the MCP tools, even if no script matches it
-    if (observing && isTop) {
+    if (mcpActive && isTop) {
       // Capture is decided here and travels with the injection, so a grant made after
       // this document started needs a reload before its logs show up.
-      startLoad(tabId, url, granted);
+      startLoad(tabId, url, mcp);
     }
     if (scripts) {
       triageRealms(scripts, bag[FORCE_CONTENT] || forceContent, tabId, frameId, bag);
@@ -73,9 +78,9 @@ addPublicCommands({
         updateVisitedTime(scripts);
       }
       inject.info.gmi[kDownloadMode] = downloadMode;
-      inject.info.gmi.isIncognito = tab.incognito;
+      inject.info.gmi.isIncognito = incognito;
     }
-    if (popupTabs[tabId]) {
+    if (popupPorts.has(tabId)) {
       sendPopupShown(tabId, frameDoc);
     }
     const res = isApplied
@@ -84,7 +89,7 @@ addPublicCommands({
     // `inject` is a cached object, so the flag goes on a copy. The opt-in fast-forward
     // path ignores this reply, and its data is cached per URL, so it can't carry a
     // per-tab grant — log capture needs a normal load.
-    return granted ? { ...res, [kLogCapture]: true, mcp } : res;
+    return mcp ? { ...res, [kLogCapture]: true, mcp } : res;
   },
   async InjectionFeedback({
     [FORCE_CONTENT]: forceContent,
@@ -100,7 +105,7 @@ addPublicCommands({
     if (!moreKey) return;
     if (!url) url = src.url || tab.url;
     const env = cache.get(moreKey)
-      || cache.put(moreKey, getScriptsByURL(url, isTop))
+      || cache.put(moreKey, getScriptsByURL(url, getFrameArea(tab, isTop)))
       || { [SCRIPTS]: [] }; // scripts got removed or the url got blacklisted after GetInjected
     const envCache = (env[PROMISE] ? await env[PROMISE] : env)[S_CACHE];
     const scripts = prepareScripts(env);
@@ -173,10 +178,10 @@ onStorageChanged((keys, data) => {
 export async function reloadAndSkipScripts(tab) {
   if (!tab) tab = await getActiveTab();
   const tabId = tab.id;
-  const bag = cache.get(getKey(tab.url, true));
+  const incognito = __.MV3 ? 0 /* separate incognito bg */ : IS_FIREFOX && tab.incognito;
+  const bag = cache.get(getKey(tab.url, AREA_TOP + (incognito && AREA_INCOGNITO)));
   const reg = (__.MV3 ? chrome.userScripts : contentScriptsAPI) && bag && unregisterScript(bag);
   skippedTabs[tabId] = 1;
-  if (__.MV3) flushSession(SKIP_SCRIPTS, skippedTabs);
   if (reg) await reg;
   clearFrameData(tabId);
   await browser.tabs.reload(tabId);

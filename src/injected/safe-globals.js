@@ -8,6 +8,7 @@
 
 export const PROTO = 'prototype';
 export const CALLBACK_ID = '__CBID';
+export const HANDSHAKE_ACK = '*';
 
 export const throwIfProtoPresent = __.DEBUG && (obj => {
   if (!obj || obj.__proto__) { // eslint-disable-line no-proto
@@ -49,7 +50,7 @@ export const promiseResolve = async val => val;
 export const safeGetUniqId = (prefix = '') => prefix + (
   U8_toBase64 // minimum_chrome_version>=140, strict_min_version>=133
   ? getRandomValues(new SafeUint8Array(12))::U8_toBase64()
-  : safeBtoa(safeApply(stringFromCharCode, null, getRandomValues(new SafeUint8Array(16))))
+  : safeBtoa(safeApply(stringFromCharCode, null, getRandomValues(new SafeUint8Array(12))))
 );
 
 /** args is [tags?, ...rest] */

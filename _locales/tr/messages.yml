@@ -1,3 +1,16 @@
+allSitesOption:
+  description: Option in the dashboard, $1 is replaced with the translation for
+  message: ''
+allSitesOptionHint:
+  description: >-
+    Tooltip of the option in the dashboard, "$1" is replaced with a translation
+    for "Keep original" option.
+  message: ''
+allSitesTag:
+  description: >-
+    All-lowercase hyphenated tag shown in the dashboard as "#tag" without
+    quotes.
+  message: ''
 batchActionDisable:
   description: Tooltip for batch disable (first click).
   message: Tüm betikleri devre dışı bırak
@@ -64,6 +77,9 @@ buttonEditClickHint:
   message: >-
     Ayrıca betik adına sağ tıklayabilir, Ctrl tuşuna basarak tıklayabilir veya
     tekerlekle tıklayabilirsiniz.
+buttonEditClickHintTouch:
+  description: Tooltip for the Edit button in popup on a touch device.
+  message: ''
 buttonEmptyRecycleBin:
   description: Button to empty the recycle bin.
   message: Geri dönüşüm kutusunu hemen boşalt!
@@ -99,6 +115,11 @@ buttonNewFromFile:
 buttonOK:
   description: OK button on dialog.
   message: Tamam
+buttonOpenExtensionDetails:
+  description: >-
+    Button in the dashboard banner that opens the extension details page in
+    chrome://extensions.
+  message: ''
 buttonRecycleBin:
   description: Button to list scripts in recycle bin.
   message: Geri Dönüşüm Kutusu
@@ -123,6 +144,9 @@ buttonResetSettings:
 buttonRestore:
   description: Button to restore a removed script.
   message: Geri yükle
+buttonRetry:
+  description: Button to try a failed action again.
+  message: ''
 buttonSave:
   description: Button to save modifications of a script.
   message: Kaydet
@@ -220,6 +244,9 @@ descEditorOptionsVM:
     sonundaki boşlukları otomatik olarak kaldırır,
     <code>showTrailingSpace</code> ise satır sonundaki boşlukları nokta olarak
     gösterir.
+descFindUrls:
+  description: Description of the script search sources setting.
+  message: ''
 descScriptTemplate:
   description: Description of script template section.
   message: >-
@@ -408,6 +435,9 @@ hintRecycleBin:
 hintUseDownloadURL:
   description: Shown as a place holder for @updateURL when it is not assigned
   message: '@downloadURL kullan'
+hintUserScriptsBanner:
+  description: Title of the dashboard banner shown when the browser blocks userscripts.
+  message: ''
 hintVacuum:
   description: Hint for vacuuming data.
   message: >-
@@ -435,6 +465,10 @@ labelAbout:
 labelAdvanced:
   description: Label for button to show advanced settings.
   message: Gelişmiş
+labelAllSites:
+  description: NEW_LOCALE_ITEM
+  message: ''
+  touched: false
 labelAllowUpdate:
   description: Option to allow checking updates for a script.
   message: Güncellemeye izin ver
@@ -555,7 +589,7 @@ labelExportScriptData:
   description: Option to export script data along with scripts.
   message: Betik verilerini dışa aktar
 labelExposeStatus:
-  description: Option in advanced settings.
+  description: Option in advanced settings. $1 is a list "greasyfork.org, sleazyfork.org"
   message: 'Kullanıcı betik kataloğu sitelerinde yüklü sürümü göster: $1'
 labelFastInject:
   description: (`$1` will be shown as `page`) Option in Advanced settings.
@@ -680,6 +714,9 @@ labelMcpGrantTitle:
 labelMcpGuide:
   description: Link text pointing to the MCP setup guide.
   message: Bir YZ ajanı nasıl bağlanacağını öğrenin
+labelMcpHideTabTitle:
+  description: Checkbox in the MCP section in settings.
+  message: ''
 labelMcpNoRequests:
   description: Shown when no MCP server is connected and no request is pending.
   message: Bekleyen istek yok.
@@ -693,9 +730,45 @@ labelMcpPending:
   message: >-
     $1 numaralı bağlantı noktasındaki bir MCP sunucusu, komut dosyalarınızı
     okumak ve düzenlemek istiyor. Yalnızca siz başlatmışsanız onaylayın.
+labelMcpPrivacy:
+  description: Title of a collapsible group of options in the MCP section in settings.
+  message: ''
+labelMcpTabId:
+  description: >-
+    Column header of the tab ID in the MCP tab list. The user tells this number
+    to the AI agent to point at a tab.
+  message: ''
+labelMcpTabUrl:
+  description: >-
+    Label of radio buttons in the MCP section in settings. Values: hidden, path
+    only, without fragment, full.
+  message: ''
+labelMcpTabUrlFull:
+  description: >-
+    Name of an option for tab URLs sent to an AI agent. An example URL is shown
+    after it.
+  message: ''
+labelMcpTabUrlHidden:
+  description: Name of an option for tab URLs sent to an AI agent.
+  message: ''
+labelMcpTabUrlPath:
+  description: >-
+    Name of an option for tab URLs sent to an AI agent. An example URL is shown
+    after it.
+  message: ''
+labelMcpTabUrlQuery:
+  description: >-
+    Name of an option for tab URLs sent to an AI agent. An example URL is shown
+    after it.
+  message: ''
 labelMcpTabs:
   description: Column header of the tab title in the MCP tab list.
   message: Sekmeler
+labelMcpUnreachable:
+  description: >-
+    Shown when Violentmonkey stopped retrying to reach the MCP server. $1 is the
+    port number.
+  message: ''
 labelName:
   description: Label of script name.
   message: 'İsim:'
@@ -802,15 +875,12 @@ labelSyncGitCreateMethod:
     Label for the Git file-creation-method select, matching the createMethod
     option key.
   message: 'Dosya oluşturma yöntemi:'
-labelSyncGitOwner:
-  description: Label for the Git repository owner input.
-  message: 'Sahibi:'
 labelSyncGitPathPrefix:
   description: Label for the Git path-prefix input (folder within the repo).
   message: 'Yol ön eki:'
-labelSyncGitRepo:
-  description: Label for the Git repository name input.
-  message: 'Depo:'
+labelSyncGitRepoUrl:
+  description: Label for the Git repository URL input.
+  message: ''
 labelSyncGitToken:
   description: Label for the Git access token input.
   message: 'Erişim token''ı:'
@@ -860,6 +930,11 @@ labelTags:
 labelTheme:
   description: Label for the visual theme option.
   message: 'Tema: '
+labelTopLevelAwait:
+  description: >-
+    Label of a script setting in custom meta data editor, $1 is replaced with
+    <await>
+  message: ''
 labelTranslator:
   description: Label of translator.
   message: 'Çeviren: '
@@ -951,6 +1026,12 @@ menuFeedback:
 menuFindScripts:
   description: Menu item to find scripts for a site.
   message: Bu siteye özel betikleri bul
+menuFindScriptsShort:
+  description: >-
+    Short label in popup menu before script search site favicons. Don't forget
+    the space after ":" if the translated language separates words with spaces.
+  message: ''
+  touched: false
 menuInjectionFailed:
   description: Injection error.
   message: Bazı betikler enjekte edilemedi.
@@ -1206,6 +1287,9 @@ popupSettings:
 popupSettingsHint:
   description: Hint for the config button in the popup
   message: 'Sağ tıklama: açılır pencere ayarları'
+popupSettingsHintTouch:
+  description: Hint for the config button in the popup on a touch device
+  message: ''
 readonly:
   description: Text in the editor's header for non-editable scripts.
   message: Salt okunur
@@ -1279,6 +1363,9 @@ titleBadgeColorBlocked:
   message: >-
     Enjekte edilemeyen (kara listedeki veya desteklenmeyen) sitelerde rozet
     rengi
+titleLargeScript:
+  description: Tooltip of the size of a large script. $1 is the size, e.g. 3.5 MB.
+  message: ''
 titleSearchHint:
   description: Hover title for search icon in dashboard.
   message: |-
@@ -1312,6 +1399,9 @@ titleSearchHintV2:
 
     * Düzenli ifadeler: <code>/\w+?/</code>, <code>/\w+?/gi</code>,
     <code>name:/\w+?/</code>, <code>name+re:"\w+? boşluklu"</code>
+titleSyncGitApiBase:
+  description: Hover title for the Git API base URL input.
+  message: ''
 titleSyncGitCreateMethod:
   description: >-
     Hover title for the Git file-creation-method select, explaining when to
@@ -1327,6 +1417,15 @@ titleSyncGitToken:
   message: >-
     Deponun içeriğine okuma/yazma erişimi gereklidir (depo önceden mevcut
     olmalıdır).
+toggleIncognito:
+  description: Label of incognito mode icon.
+  message: ''
+toggleIncognitoNot:
+  description: Label of incognito mode icon.
+  message: ''
+toggleIncognitoOnly:
+  description: Label of incognito mode icon.
+  message: ''
 toggleInjection:
   description: Label for a keyboard shortcut.
   message: Kullanıcı betiği enjeksiyonunu aç/kapat
@@ -1385,3 +1484,6 @@ visitWebsite:
   description: Label for link to open Violentmonkey website.
   message: Siteyi ziyaret et
   touched: false
+vivaldiRuntimeBug:
+  description: NEW_LOCALE_ITEM
+  message: ''

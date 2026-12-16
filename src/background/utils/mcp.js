@@ -1,13 +1,15 @@
-import { ErrorCode, createClient, ToolCallError } from '@violentmonkey/mcp-client';
+import { CloseCode, ErrorCode, createClient, ToolCallError } from '@violentmonkey/mcp-client';
 import browser from '@/common/browser';
-import { i18n, keepAlive } from '@/common';
-import { extensionOptionsPage } from '@/common/safe-globals';
+import { i18n, keepAlive, tryUrl } from '@/common';
+import { VM_HOME } from '@/common/consts';
+import { extensionOptionsPage } from '@/common/consts-ext';
+import { kMcpHideTabTitle, kMcpTabUrl } from '@/common/options-defaults';
 import { getScriptRunAt } from '@/common/script';
 import {
   getScriptById, getScripts, parseScript, removeScripts, updateScriptInfo,
 } from './db';
 import broadcast from './broadcast';
-import { addOwnCommands, addPublicCommands } from './init';
+import { addOwnCommands, addPublicCommands, inIncognitoContext, init } from './init';
 import { grantTab, hasGrant, listGrants, revokeTab } from './mcp-grants';
 import {
   addReport, beginCall, clearExecution, dropExecutionTab, failCall, getHandlers, getResults,
@@ -17,14 +19,16 @@ import {
   addLogs, clear as clearObserved, dropTab, getLogs, getScripts as getTabScripts,
   isCapturing, reserveLoad, setActive,
 } from './mcp-observe';
+import { getOption } from './options';
 import { aliveScripts, getDefaultCustom, parseMeta, removedScripts } from './script';
 import storage, { S_CODE } from './storage';
 import { getTabUrl, injectableRe, tabsOnRemoved } from './tabs';
-import { testScriptDetailed } from './tester';
+import { testScript, testScriptDetailed } from './tester';
 
 /** Base of the connect URL: the server may print `/mcp_connect/` or the legacy `.html` */
-export const MCP_CONNECT_URL = 'https://violentmonkey.github.io/mcp_connect';
+export const MCP_CONNECT_URL = VM_HOME + 'mcp_connect';
 const HOST = '127.0.0.1';
+const STORAGE_KEY = 'mcpBridge';
 
 /** @type {{ port: number, token: string } | null} */
 let pending = null;
@@ -44,9 +48,26 @@ const getState = () => ({
   status,
   pending: pending && { port: pending.port },
   port: current?.port,
+  stalled: status === 'closed' && !!client && client.closeCode == null,
+  retryAt: client?.retryAt,
 });
 /** Pushes the state to the settings page instead of it polling the background */
 const notifyState = () => broadcast('McpState', getState());
+
+// Incognito shares the storage and would keep replacing the regular connection
+if (!inIncognitoContext) {
+  (async () => {
+    if (init) await init;
+    const { port, pairingKey } = await storage.base.getOne(STORAGE_KEY) || {};
+    if (port > 0 && port < 65536 && pairingKey && !client) connect({ port, pairingKey });
+  })();
+}
+
+tabsOnRemoved.addListener((tabId) => {
+  revokeTab(tabId);
+  dropTab(tabId);
+  dropExecutionTab(tabId);
+});
 
 addOwnCommands({
   McpGetState: getState,
@@ -58,13 +79,21 @@ addOwnCommands({
   McpReject() {
     pending = null;
   },
+  McpRetry() {
+    client?.retry();
+  },
   McpDisconnect() {
-    client?.close();
+    storage.base.remove(STORAGE_KEY);
+    const c = client;
+    // detach first, or its 'closed' looks like giving up
     client = current = null;
+    c?.close();
     status = 'idle';
+    setActive(false);
     dropGrants();
     clearObserved();
     clearExecution();
+    notifyState();
   },
   /** Open tabs and whether the agent may act on them, for the settings page */
   async McpGetTabs() {
@@ -90,21 +119,6 @@ addOwnCommands({
     dropTab(tabId);
     dropExecutionTab(tabId);
   },
-});
-
-/** Forgets every grant, since no agent can act on those tabs anymore */
-function dropGrants() {
-  for (const tabId of listGrants()) {
-    revokeTab(tabId);
-    dropTab(tabId);
-    dropExecutionTab(tabId);
-  }
-}
-
-tabsOnRemoved.addListener((tabId) => {
-  revokeTab(tabId);
-  dropTab(tabId);
-  dropExecutionTab(tabId);
 });
 
 /** Script calls, results and logs forwarded by authorized content scripts. */
@@ -148,6 +162,15 @@ addPublicCommands({
   },
 });
 
+/** Forgets every grant, since no agent can act on those tabs anymore */
+function dropGrants() {
+  for (const tabId of listGrants()) {
+    revokeTab(tabId);
+    dropTab(tabId);
+    dropExecutionTab(tabId);
+  }
+}
+
 /** Called when the user navigates to the connect URL. */
 export function requestMcpConnection(url) {
   const params = new URL(url).searchParams;
@@ -163,17 +186,22 @@ export function openMcpAuthorization(tabId) {
   return browser.tabs.update(tabId, { url: `${extensionOptionsPage}#settings/mcp` });
 }
 
-function connect({ port, token }) {
+function connect({ port, token, pairingKey }) {
   client?.close();
   current = { port };
-  client = createClient({
+  const c = client = createClient({
     host: HOST,
     port,
-    token,
+    ...pairingKey ? { pairingKey } : { token },
     info: { name: 'Violentmonkey', version: __.VM_VER },
   });
-  registerTools(client);
-  client.on('status', (s) => {
+  registerTools(c);
+  c.on('paired', ({ pairingKey: key }) => storage.base.setOne(STORAGE_KEY, { port, pairingKey: key }));
+  c.on('retry', () => c === client && notifyState());
+  c.on('status', (s) => {
+    if (c !== client) return;
+    // Not on a failed server proof, so an impostor can't unpair us
+    if (s === 'closed' && c.closeCode === CloseCode.PairingInvalid) storage.base.remove(STORAGE_KEY);
     status = s;
     notifyState();
     // Observe pages from the moment a connection is attempted so a blip doesn't lose data
@@ -184,7 +212,7 @@ function connect({ port, token }) {
       clearExecution();
     }
   });
-  client.connect();
+  c.connect();
 }
 
 function getAliveScript(id) {
@@ -202,8 +230,27 @@ function toSummary({ props, meta, config }) {
     namespace: meta.namespace || undefined,
     version: meta.version || undefined,
     enabled: !!config.enabled,
-    matches: meta.match || [],
+    matches: [], // required by MCP servers before 0.4.0
   };
+}
+
+/** The user's privacy settings for tabs, to be applied to every URL and title sent to agents */
+function redactUrl(url) {
+  const mode = getOption(kMcpTabUrl);
+  if (mode === 'full') return { url };
+  if (mode === 'hidden') return { url: '', urlRedacted: 'hidden' };
+  return { url: url.replace(mode === 'query' ? /#.*/s : /[?#].*/s, ''), urlRedacted: 'trimmed' };
+}
+
+function redactTitle(title) {
+  return getOption(kMcpHideTabTitle) ? { title: '', titleHidden: true } : { title };
+}
+
+/** @returns {string} normalized like the URL of a tab */
+function parseUrl(url) {
+  const res = tryUrl(url);
+  if (!res) throw new ToolCallError(ErrorCode.InvalidParams, `Invalid URL: ${url}`);
+  return res.href;
 }
 
 function registerTools(c) {
@@ -243,6 +290,11 @@ function registerTools(c) {
     };
   });
 
+  c.handle('scripts_for_url', ({ url }) => {
+    url = parseUrl(url);
+    return { scripts: getScripts().filter(s => testScript(url, s)).map(toSummary) };
+  });
+
   c.handle('scripts_get', async ({ id }) => {
     const script = getAliveScript(id);
     return { script: { ...toSummary(script), code: await storage[S_CODE].getOne(id) } };
@@ -257,7 +309,6 @@ function registerTools(c) {
         id,
         message: '',
         bumpDate: true,
-        reloadTab: true,
         ...enabled != null && { config: { enabled: enabled ? 1 : 0 } },
       });
     } catch (e) {
@@ -289,7 +340,7 @@ function registerTools(c) {
     const tabs = [];
     for (const tabId of listGrants()) {
       const tab = await getTab(tabId);
-      if (tab) tabs.push({ tabId, url: getTabUrl(tab), title: tab.title || '' });
+      if (tab) tabs.push({ tabId, ...redactUrl(getTabUrl(tab)), ...redactTitle(tab.title || '') });
       else revokeTab(tabId); // the tab is gone, the grant died with it
     }
     return { tabs };
@@ -298,7 +349,7 @@ function registerTools(c) {
   c.handle('tab_scripts', async ({ tabId }) => {
     const tab = await getGrantedTab(tabId);
     const { loadId, url, scripts } = getTabScripts(tabId);
-    return { url: url || getTabUrl(tab), loadId, scripts: scripts.map(toTabScript) };
+    return { ...redactUrl(url || getTabUrl(tab)), loadId, scripts: scripts.map(toTabScript) };
   });
 
   c.handle('tab_reload', async ({ tabId }) => {
@@ -306,7 +357,7 @@ function registerTools(c) {
     // Reserve the id of the document this reload will create, before it exists
     const loadId = reserveLoad(tabId);
     await browser.tabs.reload(tabId);
-    return { tabId, url: getTabUrl(tab), loadId };
+    return { tabId, ...redactUrl(getTabUrl(tab)), loadId };
   });
 
   c.handle('script_logs', ({ tabId, ...opts }) => {
@@ -315,11 +366,7 @@ function registerTools(c) {
   });
 
   c.handle('scripts_test_match', ({ code, url }) => {
-    try {
-      new URL(url);
-    } catch {
-      throw new ToolCallError(ErrorCode.InvalidParams, `Invalid URL: ${url}`);
-    }
+    parseUrl(url);
     const meta = parseMeta(code);
     if (!meta) {
       throw new ToolCallError(ErrorCode.InvalidParams,

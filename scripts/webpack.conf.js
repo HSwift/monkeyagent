@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const { resolve } = require('path');
 const webpack = require('webpack');
 const { ListBackgroundScriptsPlugin } = require('./manifest-helper');
-const { getVersion } = require('./version-helper');
+const { getVersion, gitDescribe } = require('./version-helper');
 const { isProd, MV3 } = require('./common');
 const { configLoader } = require('./config-helper');
 const { getBaseConfig, PUBLIC_LIB } = require('./webpack-base');
@@ -16,7 +16,7 @@ const INIT_FUNC_NAME = '**VMInitInjection**';
 const IS_FIREFOX_MV2 = 'IS_FIREFOX_MV2';
 const VAULT_ID = 'VAULT_ID';
 const PAGE_MODE_HANDSHAKE = 'PAGE_MODE_HANDSHAKE';
-const VM_VER = getVersion();
+const pgBG = 'background';
 const pgInjected = 'injected';
 const pgInjectedWeb = 'injected-web';
 const pgOffscreen = 'offscreen';
@@ -26,7 +26,6 @@ const PAGES = {
   confirm: true,
   options: true,
   popup: true,
-  background: !MV3 && { html: false },
 };
 
 global.localStorage = {}; // workaround for node 25 and HtmlWebpackPlugin's `...global`
@@ -39,11 +38,7 @@ configLoader
   // Load from `./.env`
   .envFile()
   // Load from `process.env`
-  .env()
-  // Override values
-  .add({
-    VM_VER,
-  });
+  .env();
 
 const pickEnvs = (items) => {
   return Object.assign({}, ...items.map(key => ({
@@ -53,7 +48,6 @@ const pickEnvs = (items) => {
 
 const defsObj = {
   ...pickEnvs([
-    'VM_VER',
     'SYNC_GOOGLE_DESKTOP_ID',
     'SYNC_GOOGLE_DESKTOP_SECRET',
     'SYNC_ONEDRIVE_CLIENT_ID',
@@ -68,6 +62,8 @@ const defsObj = {
     DEBUG: +process.env.DEBUG,
     DEV: !isProd,
     TEST: process.env.BABEL_ENV === 'test',
+    VM_VER: getVersion(),
+    VM_VER_COMMIT: gitDescribe().replace(/^[^-]+(?:-\d+(-)g)?/, '$1'), // "-6b78bbd" or ""
   }).map(([k, v]) => ['__.' + k, /string|object/.test(typeof v) ? JSON.stringify(v) : v])),
   __VUE_OPTIONS_API__: true,
   __VUE_PROD_DEVTOOLS__: false,
@@ -77,22 +73,24 @@ const defsObj = {
 // avoid running webpack bootstrap in a potentially hacked environment
 // after documentElement was replaced which triggered reinjection of content scripts
 const skipReinjectionHeader = `if (window["${INIT_FUNC_NAME}"] !== 1)`;
+const skipExtensionModules = new webpack.NormalModuleReplacementPlugin(
+  /\/consts-ext$/,
+  'data:text,');
 const ownWrappers = (getGlobals) => ({
-  header: data => `"use strict"; { const __IS_BG__=${
-    /^(background|sw)/.test(data.filename) ||
-    !MV3 && /common/.test(data.filename) && 'location.href.includes("background")'
-  }; ${getGlobals()}`,
+  header: () => '"use strict";{' + getGlobals(),
   footer: '}',
   test: /^(?!injected|public).*\.js$/,
 });
 
 const buildConfig = (page, entry, globalsScope, wrap, init) => {
   const SW = page === pgSW ? 1 : 0;
+  const EXT = ['', pgBG, pgSW].includes(page);
   const vars = {
     ...defsObj,
-    '__.BG': SW || !page && '__IS_BG__',
-    '__.EXT': SW || !page,
+    '__.BG': SW || page === pgBG,
+    '__.EXT': EXT,
     '__.INJECTED': [pgInjected, pgInjectedWeb, pgZipWorker].includes(page),
+    '__.OFFSCREEN': page === pgOffscreen,
     '__.SW': SW,
     '__.SW_CLIENT': MV3 && (!page || page === pgOffscreen),
     '__.WEB': [pgInjectedWeb, pgZipWorker].includes(page),
@@ -101,7 +99,7 @@ const buildConfig = (page, entry, globalsScope, wrap, init) => {
   if (entry) config.entry = { [page]: entry };
   if (init) init(config, vars);
   if (wrap) addWrapperWithGlobals(globalsScope, config, vars, wrap);
-  config.plugins.push(new webpack.DefinePlugin(vars));
+  config.plugins.push(new webpack.DefinePlugin(vars), !EXT && skipExtensionModules);
   return config;
 };
 
@@ -116,13 +114,25 @@ module.exports = [
     for (const [p, opts] of Object.entries(PAGES)) {
       if (opts) config.entry[p + '/index'] = { import: './src/' + p, ...opts };
     }
-    if (!MV3) config.plugins.push(new ListBackgroundScriptsPlugin({
-      minify: false, // keeping readable
-    }));
     config.resolve.alias = {
       ...config.resolve.alias,
-      '../css/css$': resolve('src/common/ui/codemirror-ovr/css.js'),
+      '../css/css$': 'cm5-css-mode-mod',
+      // for local build when using "link:../cm5-css-mode-mod"
+      codemirror: resolve('./node_modules/codemirror'),
     };
+  }),
+
+  !MV3 && buildConfig(pgBG, './src/background', GLOBALS.common, ownWrappers, (config) => {
+    // building separately to enable __.BG and because there's almost no shared code
+    config.entry = {
+      [pgBG + '/index']: {
+        import: './src/' + pgBG,
+        html: false,
+      },
+    };
+    config.plugins.push(new ListBackgroundScriptsPlugin({
+      minify: false, // keeping readable
+    }));
   }),
 
   MV3 && buildConfig(pgSW, './src/background/sw', GLOBALS.common, ownWrappers, (config) => {

@@ -132,21 +132,23 @@
 
 <script setup>
 import { computed, nextTick, onActivated, onDeactivated, ref, watch } from 'vue';
-import { dumpScriptValue, formatByteLength, getBgPage, i18n, isEmpty, sendCmdDirectly } from '@/common';
+import { i18n, isEmpty } from '@/common';
 import { handleTabNavigation, keyboardService } from '@/common/keyboard';
 import { deepCopy, deepEqual, forEachEntry, mapEntry } from '@/common/object';
 import options from '@/common/options';
 import { kEditAsString, kValueEditor } from '@/common/options-defaults';
 import { WATCH_STORAGE } from '@/common/consts';
 import hookSetting from '@/common/hook-setting';
+import { getBgPage, sendCmdDirectly } from '@/common/messaging';
 import CodeMirror from 'codemirror';
-import Dropdown from 'vueleton/lib/dropdown';
+import Dropdown from '@/common/ui/dropdown';
 import VmCode from '@/common/ui/code';
 import Icon from '@/common/ui/icon';
 import LocaleGroup from '@/common/ui/locale-group';
 import { getActiveElement, showMessage } from '@/common/ui';
 import { CTRL_META } from '@/common/ui/util';
 import SettingText from '@/common/ui/setting-text';
+import { dumpScriptValue, formatByteLength } from '@/common/util';
 import { K_SAVE, kStorageSize, toggleBoolean } from '../../utils';
 
 const props = defineProps({
@@ -237,7 +239,7 @@ onActivated(() => {
     }),
   ];
   storageSentry = chrome.runtime.connect({
-    name: WATCH_STORAGE + JSON.stringify({
+    name: WATCH_STORAGE + ':' + JSON.stringify({
       cfg: { value: id },
       id: bg && bg[WATCH_STORAGE](onStorageChanged),
       tabId: sender.tab.id,

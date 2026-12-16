@@ -1,5 +1,6 @@
 import browser from '@/common/browser';
 import { getActiveTab, makePause } from '@/common';
+import { extensionOrigin, extensionRoot } from '@/common/consts-ext';
 import { deepCopy } from '@/common/object';
 import setClipboard from '@/common/clipboard';
 import { handleHotkeyOrMenu } from './utils/icon';
@@ -35,7 +36,7 @@ export function handleCommandMessage({ cmd, data, url, [kTop]: mode } = {}, src)
   }
   let func = commands[cmd];
   if (!func) return; // not responding to commands for popup/options
-  if (func === callOffscreen) func = cmd;
+  if (__.MV3 && func === callOffscreen) func = cmd;
   // The `src` is omitted when invoked via sendCmdDirectly unless fakeSrc is set.
   // The `origin` is Chrome-only, it can't be spoofed by a compromised tab unlike `url`.
   if (src) {

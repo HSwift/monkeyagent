@@ -7,13 +7,13 @@
     @mouseleave.capture="delegateMouseLeave"
     @focus.capture="updateMessage"
     :data-is-applied="optionsData.isApplied"
-    :style="{'max-height': store.maxHeight}"
+    :style="store.style"
     :class="store.failure">
     <div class="flex menu-buttons">
       <div class="logo">
         <img src="/public/images/icon128.png">
       </div>
-      <div class="flex-1 ext-name" v-text="NAME" />
+      <VmVersion class="flex-1 ext-name"/>
       <span
         class="menu-area"
         :data-message="optionsData.isApplied ? i18n('menuScriptEnabled') : i18n('menuScriptDisabled')"
@@ -23,7 +23,7 @@
       </span>
       <span
         class="menu-area"
-        :data-message="i18n('menuDashboard') + '\n' + i18n('popupSettingsHint')"
+        :data-message="i18n('menuDashboard') + '\n' + SETTINGS_HINT"
         :tabIndex
         @contextmenu.prevent="showSettings = !showSettings"
         @auxclick="$event.button !== 2 && onManage($event)"
@@ -45,15 +45,29 @@
         <icon name="more" />
       </span>
     </div>
-    <div class="menu" v-if="store.injectable" v-show="store.domain">
-      <div class="menu-item menu-area menu-find">
-        <template v-for="(url, text, i) in findUrls" :key="url">
-          <a target="_blank" :class="{ ellipsis: !i, 'mr-1': !i, 'ml-1': i }"
-             :href="url" :data-message="url.split('://')[1]" :tabIndex>
-            <icon name="search" v-if="!i"/>{{text}}
-          </a>
-          <template v-if="!i">/</template>
-        </template>
+    <div v-if="showSettings" class="mb-1c menu settings">
+      <settings-popup/>
+      <button v-text="i18n('buttonClose')" @click="showSettings = false"/>
+    </div>
+    <div v-if="store.injectable && findUrls"
+         class="menu menu-find flex flex-col"
+         :class="{ expand: findMenuExpanded }">
+      <div class="menu-area menu-item" :tabIndex
+           :data-message="(findUrls[1] ? '' : findUrls[0].text.join('') + '\n') + SETTINGS_HINT"
+           @contextmenu.prevent="showSettings = !showSettings"
+           @click="findUrls[1] ? findMenuExpanded = !findMenuExpanded : onOpenUrl(null, findUrls[0].url)">
+        <icon name="search"/>{{i18n('menuFindScripts') + (findUrls[1] ? '...' : '')}}
+      </div>
+      <div class="submenu" v-if="findUrls[1]">
+        <a v-for="{ url, icon, text: [host, tail] } in findUrls" :key="url"
+           class="menu-area menu-item"
+           target="_blank"
+           :href="url"
+           :tabIndex>
+          <img :src="icon">
+          <span v-text="host"/>
+          <span v-text="tail" class="dim ellipsis"/>
+        </a>
       </div>
     </div>
     <div class="failure-reason" v-if="store.failureText">
@@ -62,29 +76,25 @@
       <span v-else v-text="store.failureText"/>
       <code v-text="store.blacklisted" v-if="store.blacklisted" class="ellipsis inline-block"/>
     </div>
-    <div v-if="showSettings" class="mb-1c menu settings">
-      <settings-popup/>
-      <button v-text="i18n('buttonClose')" @click="showSettings = false"/>
-    </div>
     <div
-      v-for="scope in injectionScopes"
+      v-for="{ name, list, title, totals } in injectionScopes"
       class="menu menu-scripts flex flex-col"
       :class="{
-        expand: activeMenu === scope.name,
+        expand: activeMenu === name,
         'block-scroll': extras,
       }"
-      :data-type="scope.name"
-      :key="scope.name">
+      :data-type="name"
+      :key="name">
       <div
         class="menu-item menu-area menu-group"
         :tabIndex
-        @click="toggleMenu(scope.name)">
+        @click="toggleMenu(name)">
         <icon name="arrow" class="icon-collapse"></icon>
-        <div class="flex-auto" v-text="scope.title" :data-totals="scope.totals" />
+        <div class="flex-auto" v-text="title" :data-totals="totals" />
       </div>
       <div class="submenu">
         <div
-          v-for="item in /** @type {(VMScript & ScopeListItem)[]} */scope.list"
+          v-for="item in list"
           :key="item.id"
           :class="{
             disabled: !item.config.enabled,
@@ -126,7 +136,7 @@
             </a>
             <!-- Using a standard tooltip that's shown after a delay to avoid nagging the user -->
             <div class="submenu-button" :tabIndex @click="onEditScript(item)"
-                 :title="i18n('buttonEditClickHint')">
+                 :title="isTouch ? i18n('buttonEditClickHintTouch') : i18n('buttonEditClickHint')">
               <icon name="code"></icon>
             </div>
             <div
@@ -181,6 +191,7 @@
     </div>
     <div class="failure-reason" v-if="note || store.injectionFailure" :class="{note}">
       <div v-text="note || i18n('menuInjectionFailed')"/>
+      <small v-text="BYPASS_CSP_HINT" v-if="!note"/>
       <a v-text="i18n('menuInjectionFailedFix')" href="#"
          v-if="!note && store.injectionFailure.fixable"
          @click.prevent="onInjectionFailureFix"/>
@@ -205,7 +216,9 @@
     </div>
     <div v-if="extras" ref="$extras" class="extras-menu">
       <code v-if="extras.c">
-        <a :href="VM_DOCS_INJECT_INTO" :data-message="INJECT_LEARN" v-bind="EXTERNAL_LINK_PROPS">content</a>
+        <a :href="VM_DOCS_INJECT_INTO"
+           :data-message="BYPASS_CSP_HINT || `@inject-into content\n${i18n('learnInjectionMode')}`"
+           v-bind="EXTERNAL_LINK_PROPS">content</a>
       </code>
       <a v-for="[url, text] in activeLinks"
          :key="url" :href="url" :data-message="url" tabindex="0" v-text="text"
@@ -224,45 +237,52 @@
 
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
-import { VM_DOCS_INJECT_INTO, VM_DOCS_MATCHING } from '@/common/consts';
+import browser from '@/common/browser';
+import {
+  kSortExec, kDiscard, VM_DOCS_INJECT_INTO, VM_DOCS_MATCHING, TAB_SETTINGS,
+} from '@/common/consts';
+import { extensionManifest } from '@/common/consts-ext';
 import options from '@/common/options';
 import optionsDefaults, {
-  kFiltersPopup, kPopupWidth, kUpdateEnabledScriptsOnly,
+  kFiltersPopup, kFindUrls, kPopupWidth, kUpdateEnabledScriptsOnly,
 } from '@/common/options-defaults';
-import {
-  getScriptHome, getScriptName, getScriptRunAt, getScriptSupportUrl, getScriptUpdateUrl, i18n, makePause,
-  sendCmdDirectly, sendTabCmd,
-} from '@/common';
+import { i18n, makePause } from '@/common';
 import handlers from '@/common/handlers';
+import { sendCmdDirectly, sendTabCmd } from '@/common/messaging';
 import { objectPick } from '@/common/object';
+import { getScriptHome, getScriptRunAt, getScriptSupportUrl, getScriptUpdateUrl } from '@/common/script';
 import { EXTERNAL_LINK_PROPS, getActiveElement } from '@/common/ui';
 import Icon from '@/common/ui/icon';
 import SettingsPopup from '@/common/ui/settings-popup.vue';
-import { getSortCollator } from '@/common/ui/util';
+import { getSortModes } from '@/common/ui/script-sort-modes.vue';
+import VmVersion from '@/common/ui/vm-version.vue';
+import { isTouch } from '@/common/ui/util';
 import { handleTabNavigation, isInput, kbdTypable, keyboardService } from '@/common/keyboard';
-import { isFullscreenPopup, store } from '../utils';
+import { isTouchFullscreenWidth, parseFindUrls, store } from '../utils';
 
 let mousedownElement;
 const HOME = extensionManifest.homepage_url.split('/')[2];
-const NAME = `${extensionManifest.name} ${__.VM_VER}${__.MV3 ? ' MV3' : ''}`;
 const TARDY_MATCH = i18n('msgTardyMatch');
-const INJECT_LEARN = IS_FIREFOX
+const BYPASS_CSP_HINT = IS_FIREFOX
   ? i18n('labelFirefoxPatchCspPopup', ['<content>', i18n('labelFirefoxPatchCsp')])
-  : '@inject-into content\n' + i18n('learnInjectionMode');
+  : '';
 const SCRIPT_CLS = '.script';
+const SETTINGS_HINT = isTouch ? i18n('popupSettingsHintTouch') : i18n('popupSettingsHint');
 const RUN_AT_ORDER = ['start', 'body', 'end', 'idle'];
 const kNoCmdNames = 'noCmdNames';
 const needsReload = reactive({});
-const collator = getSortCollator();
 const $extras = ref();
 const $footer = ref();
 const $topExtras = ref();
 const optionsData = reactive(objectPick(optionsDefaults, [
   IS_APPLIED,
   kFiltersPopup,
+  kFindUrls,
   kPopupWidth,
   kUpdateEnabledScriptsOnly,
 ]));
+const sortModes = getSortModes();
+const findMenuExpanded = ref();
 const activeMenu = ref(SCRIPTS);
 const showSettings = ref();
 const extras = ref();
@@ -272,8 +292,8 @@ const note = ref();
 const topExtras = ref();
 
 const activeLinks = computed(makeActiveLinks);
-const injectionScopes = computed(makeInjectionScopes);
-const findUrls = computed(makeFindUrls);
+const injectionScopes = computed(/**@type{()=>InjectionScope[]}*/makeInjectionScopes);
+const findUrls = computed(() => parseFindUrls(optionsData[kFindUrls], store.domain));
 const reloadHint = computed(makeReloadHint);
 const tabIndex = computed(() => extras.value ? -1 : 0);
 
@@ -285,7 +305,7 @@ options.hook((changes) => {
         ? { ...optionsData[key], ...v }
         : v;
       if (key === kPopupWidth) {
-        document.body.style.width = isFullscreenPopup ? 'auto' : v + 'px';
+        document.body.style.width = isTouchFullscreenWidth ? 'auto' : v + 'px';
       }
     }
   }
@@ -307,8 +327,10 @@ Object.assign(handlers, {
 function compareByCoord({ rect: a }, { rect: b }) {
   return a.top - b.top || a.left - b.left;
 }
-function reloadTab() {
-  return browser.tabs.reload(store.tab.id);
+async function reloadTab() {
+  const discard = store[kDiscard] && kDiscard;
+  await browser.tabs[discard || 'reload'](store.tab.id);
+  if (discard) location.reload();
 }
 function makeActiveLinks() {
   const script = extras.value;
@@ -320,59 +342,58 @@ function makeActiveLinks() {
   ].filter(Boolean);
 }
 function makeInjectionScopes() {
-  const { sort, enabledFirst, groupRunAt, hideDisabled } = optionsData[kFiltersPopup];
-  const { injectable } = store;
-  const groupDisabled = hideDisabled === 'group';
-  const enabledOnly = optionsData[kUpdateEnabledScriptsOnly];
+  let numScopes = 0;
+  let sort;
+  let updOpts;
   let updatableScripts;
-  return [
-    injectable && [0, SCRIPTS, i18n('menuMatchedScripts'), groupDisabled || null],
-    injectable && groupDisabled && [0, 'disabled', i18n('menuMatchedDisabledScripts'), false],
-    [1, 'frameScripts', i18n('menuMatchedFrameScripts')],
-  ]
-  .filter(Boolean)
-  .map(([depth, name, title, groupByEnabled]) => {
-    let list = store[SCRIPTS][depth];
-    if (groupByEnabled != null) {
-      list = list.filter(script => !script.config.enabled === !groupByEnabled);
+  const opts = optionsData[kFiltersPopup];
+  const { enabledFirst, hideDisabled: hideDisabledRaw } = opts;
+  const { compare, reversed } = sortModes[sort = opts.sort]
+    || sortModes[sort = Object.keys(sortModes)[0]];
+  const groupRunAt = sort.startsWith(kSortExec) && opts.groupRunAt;
+  const groupDisabled = hideDisabledRaw === 'group';
+  const hideDisabled = hideDisabledRaw === 'hide' || hideDisabledRaw === true/*from an old VM backup*/;
+  const [topList, frameList] = store[SCRIPTS];
+  const scopes = [];
+  if (topList.length) {
+    scopes.push([topList, SCRIPTS, i18n('menuMatchedScripts'), groupDisabled || null]);
+    if (groupDisabled) scopes.push([topList, 'disabled', i18n('menuMatchedDisabledScripts'), false]);
+  }
+  if (frameList.length) {
+    scopes.push([frameList, 'frameScripts', i18n('menuMatchedFrameScripts')]);
+  }
+  for (const [listRaw, name, title, enabledState] of scopes) {
+    let numEnabled = 0;
+    let numTotal = 0;
+    let list = /**@type{UIScriptPopup[]}*/ listRaw;
+    if (enabledState != null || hideDisabled) {
+      list = list.filter(({ config: { enabled } }) => (
+        (enabledState == null || !enabled === !enabledState) && ++numTotal &&
+        (!hideDisabled || enabled) && ++numEnabled
+      ));
+      if (!numTotal) continue;
+    } else {
+      numEnabled = numTotal = list.length;
     }
-    const numTotal = list.length;
-    const numEnabled = groupByEnabled == null
-      ? list.reduce((num, script) => num + script.config.enabled, 0)
-      : numTotal;
-    if (hideDisabled === 'hide' || hideDisabled === true) {
-      list = list.filter(script => script.config.enabled);
-    }
-    list = list.map(script => {
-      const scriptName = getScriptName(script);
-      const { id } = script.props;
-      const { enabled, removed, shouldUpdate } = script.config;
-      const upd = !removed && getScriptUpdateUrl(script, { enabledOnly });
-      /** @namespace ScopeListItem */
-      const item = {
-        ...script,
-        id,
-        name: scriptName,
-        key: `${
-          enabledFirst && +!enabled
-        }${
-          sort === 'alpha'
-            ? scriptName.toLowerCase()
-            : groupRunAt && RUN_AT_ORDER.indexOf(getScriptRunAt(script))
-        }${
-          1e6 + script.props.position
-        }`,
-        excludes: null,
-      };
-      if (upd) item.upd = null;
-      if (upd && shouldUpdate) {
-        if (!updatableScripts) updatableScripts = store.updatableScripts = {};
-        updatableScripts[id] = item;
+    for (const script of list) {
+      if (groupRunAt) {
+        script[RUN_AT] = RUN_AT_ORDER.indexOf(getScriptRunAt(script));
       }
-      return item;
-    }).sort((a, b) => collator.compare(a.key, b.key));
-    return numTotal && /** @namespace Scope */{
-      depth,
+      if (!script.config.removed
+      && script.config.shouldUpdate
+      && getScriptUpdateUrl(script, updOpts ||= { enabledOnly: optionsData[kUpdateEnabledScriptsOnly] })) {
+        (updatableScripts ||= store.updatableScripts = {})[script.props.id] = script;
+      }
+    }
+    list.sort(!enabledFirst && !groupRunAt && !reversed
+      ? compare
+      : (a, b) =>
+        enabledFirst && (b.config.enabled - a.config.enabled) ||
+        groupRunAt && (b[RUN_AT] - a[RUN_AT]) ||
+        (reversed ? compare(b, a) : compare(a, b))
+    );
+    /** @namespace InjectionScope */
+    scopes[numScopes++] = {
       name,
       title,
       list,
@@ -380,17 +401,13 @@ function makeInjectionScopes() {
         ? `${numEnabled} / ${numTotal}`
         : `${numTotal}`,
     };
-  }).filter(Boolean);
-}
-function makeFindUrls() {
-  const query = encodeURIComponent(store.domain);
-  return {
-    [`${i18n('menuFindScripts')} (GF)`]: `https://greasyfork.org/scripts/by-site/${query}`,
-    OUJS: `https://openuserjs.org/?q=${query}`,
-  };
+  }
+  scopes.length = numScopes;
+  return scopes;
 }
 function makeReloadHint() {
   return (
+      store.failure === kDiscard ||
       store.failure === 'scripts-skipped' ||
       IS_APPLIED in store && store[IS_APPLIED] !== optionsData[IS_APPLIED] ||
       Object.values(needsReload).some(Boolean)
@@ -438,11 +455,10 @@ function onManage(evt) {
     evt === 1 || evt.button === 1 || evt.ctrlKey ? TAB_SETTINGS : '')
   .then(close);
 }
-function onOpenUrl(e) {
-  const el = e.target.closest('a[href][target=_blank]');
-  if (!el) return;
-  e.preventDefault();
-  sendCmdDirectly('TabOpen', { url: el.href }).then(close);
+function onOpenUrl(e, url = e.target.closest('a[href][target=_blank]')?.href) {
+  if (!url) return;
+  e?.preventDefault();
+  sendCmdDirectly('TabOpen', { url }).then(close);
 }
 function onEditScript(item) {
   sendCmdDirectly('OpenEditor', item.props.id).then(close);
@@ -487,7 +503,7 @@ async function onInjectionFailureFix() {
   // TODO: promisify options.set, resolve on storage write, await it instead of makePause
   options.set('defaultInjectInto', AUTO);
   await makePause(100);
-  await browser.tabs.reload();
+  await reloadTab();
   window.close();
 }
 function onRemoveScript() {
@@ -579,9 +595,9 @@ function delegateMouseLeave({ target }) {
 }
 function getEllipsizedMessage(el) {
   el = el.querySelector('[data-message]') || el;
-  return el
-    && (!el.textContent || el.scrollWidth > el.clientWidth)
-    && el.dataset.message;
+  const msg = el.dataset.message;
+  const text = el.textContent;
+  return (!text || text !== msg || el.scrollWidth > el.clientWidth) && msg;
 }
 function updateMessage({ target: el = getActiveElement() } = {}) {
   message.value = el && getEllipsizedMessage(el) || '';

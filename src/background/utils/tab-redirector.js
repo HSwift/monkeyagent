@@ -1,7 +1,9 @@
-import { browserWindows, getTab, getUniqId, i18n, isRemote, noop, sendTabCmd } from '@/common';
+import { browserWindows, getTab, i18n, isRemote, noop } from '@/common';
 import browser from '@/common/browser';
 import { executeScript } from '@/common/browser-scripts-api';
-import { FILE_GLOB_ALL, kMainFrame, NO_CACHE } from '@/common/consts';
+import { FILE_GLOB_ALL, kMainFrame, NO_CACHE, pgConfirm, TAB_SCRIPTS } from '@/common/consts';
+import { extensionOptionsPage, extensionRoot } from '@/common/consts-ext';
+import { sendTabCmd } from '@/common/messaging';
 import cache from './cache';
 import { addPublicCommands } from './init';
 import { getOption } from './options';
@@ -33,7 +35,6 @@ async function confirmInstall({ code, from, url, fs, parsed }, { tab = {} }) {
     }
     cache.put(url, code, 3000);
   }
-  const confirmKey = getUniqId('', true);
   const { active, id: tabId, incognito } = tab;
   // Not testing tab.pendingUrl because it will be always equal to `url`
   const canReplaceCurTab = __.MV3 || (!incognito || IS_FIREFOX) && (
@@ -41,8 +42,13 @@ async function confirmInstall({ code, from, url, fs, parsed }, { tab = {} }) {
     || cache.has(`autoclose:${tabId}`)
     || NEWTAB_URL_RE.test(from));
   /** @namespace VM.ConfirmCache */
-  cache.put(`confirm-${confirmKey}`, { incognito, url, from, tabId, fs, ff: FIREFOX });
-  const confirmUrl = CONFIRM_URL_BASE + confirmKey;
+  const confirmUrl = CONFIRM_URL_BASE + '#' + new URLSearchParams({
+    url,
+    ...from && { from: from === url ? '*' : from },
+    ...fs && { fs: 1 },
+    ...incognito && { incognito: 1 },
+    ...IS_FIREFOX && tabId != null && { tabId },
+  });
   const { [kWindowId]: windowId } = canReplaceCurTab
   // The tab may have been closed already, in which case we'll open a new tab
   && await browser.tabs.update(tabId, { url: confirmUrl }).catch(noop)
@@ -52,6 +58,7 @@ async function confirmInstall({ code, from, url, fs, parsed }, { tab = {} }) {
   }
 }
 
+export const CONFIRM_URL_BASE = `${extensionRoot}${pgConfirm}/index.html`;
 const whitelistRe = regex('i')`^https://(
   (greas|sleaz)yfork\.(org|cc)/scripts/[^\/]*/code|
   update\.(greas|sleaz)yfork\.(org|cc)/scripts(/\d+)?| # old version part is optional
@@ -71,7 +78,7 @@ const blacklistRe = regex('i')`^https?://(
   ((greas|sleaz)yfork|openuserjs)\.(org|cc)
 )/`;
 export const resolveVirtualUrl = url => (
-  `${extensionOptionsPage}${ROUTE_SCRIPTS}/${+url.split('#')[1]}`
+  `${extensionOptionsPage}#${TAB_SCRIPTS}/${+url.split('#')[1]}`
 );
 // FF can't intercept virtual .user.js URL via webRequest, so we redirect it explicitly
 const virtualUrlRe = IS_FIREFOX && new RegExp((
@@ -158,7 +165,7 @@ browser.webRequest.onBeforeRequest.addListener((req) => {
 browser.webRequest.onBeforeRequest.addListener(({ tabId, url }) => {
   if (tabId >= 0 && requestMcpConnection(url)) {
     openMcpAuthorization(tabId);
-    return IS_FIREFOX ? { cancel: true } : { redirectUrl: 'javascript:void 0' }; // eslint-disable-line no-script-url
+    if (!__.MV3) return IS_FIREFOX ? { cancel: true } : { redirectUrl: 'javascript:void 0' };
   }
 }, {
   // `/mcp_connect/` and the legacy `/mcp_connect.html`, with any query string

@@ -1,4 +1,5 @@
 const pkg = require('../package.json');
+const { exec } = require('./common');
 
 /**
  * Derive extension version from pkg.version and pkg.beta fields.
@@ -12,6 +13,10 @@ function getVersion() {
   );
 }
 
+function gitDescribe() {
+  return exec('git', ['describe', '--abbrev=7']) || '';
+}
+
 function isBeta() {
   const { BETA } = process.env;
   // An explicit BETA env (e.g. `BETA=0` for tagged releases) wins over pkg.beta
@@ -20,4 +25,5 @@ function isBeta() {
 }
 
 exports.getVersion = getVersion;
+exports.gitDescribe = gitDescribe;
 exports.isBeta = isBeta;

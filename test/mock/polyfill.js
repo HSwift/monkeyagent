@@ -11,13 +11,17 @@ global.browser = {
     },
   },
   extension: {
-    isAllowedFileSchemeAccess: () => false,
+    isAllowedFileSchemeAccess: async () => false,
+    isAllowedIncognitoAccess: async () => false,
+  },
+  i18n: {
+    getMessage: () => '',
   },
   runtime: {
     getURL: path => path,
     getManifest: () => ({
       icons: { 16: '' },
-      options_ui: {},
+      options_ui: { page: 'a' },
     }),
     getPlatformInfo: async () => ({}),
   },

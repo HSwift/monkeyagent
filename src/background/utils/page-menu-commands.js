@@ -1,11 +1,11 @@
-import { browserWindows, getActiveTab, i18n, ignoreChromeErrors, sendTabCmd } from '@/common';
-import { FILE_GLOB_ALL, GLOB_ALL } from '@/common/consts';
+import { browserWindows, getActiveTab, i18n, ignoreChromeErrors, isEmpty } from '@/common';
+import { FILE_GLOB_ALL, GLOB_ALL, kUseMenu } from '@/common/consts';
+import { sendTabCmd } from '@/common/messaging';
 import { forEachEntry, forEachValue } from '@/common/object';
 import { kPageMenuCommands } from '@/common/options-defaults';
 import { getScriptName } from '@/common/script';
-import { isEmpty } from '@/common/util';
 import { getScriptById } from './db';
-import { addPublicCommands } from './init';
+import { addPublicCommands, contextMenus } from './init';
 import { hookOptionsInit } from './options';
 import { forEachTab, tabsOnActivated, tabsOnRemoved } from './tabs';
 
@@ -15,8 +15,6 @@ import { forEachTab, tabsOnActivated, tabsOnRemoved } from './tabs';
  *   the active tab; fixing that without onShown would require per-URL patterns or other hacks.
  */
 
-/** Promisified explicitly on demand because it returns an id in Firefox and not a Promise */
-export const contextMenus = chrome.contextMenus;
 export const CMD_PREFIX = 'cmd:';
 const ROOT_ID = 'cmdRoot';
 const MAX_TITLE_LEN = 250;

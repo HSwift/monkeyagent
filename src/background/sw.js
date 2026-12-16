@@ -1,12 +1,16 @@
 import { registerInjector } from '@/common/browser-scripts-api';
+import {
+  BGDATA, kAlarmRemove, kAlarmSync, kAlarmUpdate, kNotifications, pgOptions, pgPopup,
+} from '@/common/consts';
+import { extensionRoot } from '@/common/consts-ext';
 import { onClientMessage } from '@/common/messaging-sw';
+import { makeOptionsDataQuery } from '@/common/util';
 import { autoSync } from './sync/sync-engine';
 import { checkRemove, getData } from './utils/db';
 import { addOwnCommands, init } from './utils/init';
 import { removeNotification } from './utils/notifications';
 import { getAllOptions } from './utils/options';
 import { initPopup } from './utils/popup-tracker';
-import { kAlarmRemove, kAlarmSync, kAlarmUpdate, kNotifications } from './utils/session-data';
 import { resolveVirtualUrl } from './utils/tab-redirector';
 import { getDomain } from './utils/tld';
 import { autoUpdate } from './utils/update';
@@ -16,14 +20,27 @@ import '../../packages/devtools-agent/src/background/lifecycle';
 
 const GET_DATA_URL = extensionRoot + 'get-data.js';
 
-const makeDataResponse = async url => {
-  if (init) await init;
+/**
+ * @param {string} page
+ * @param {FetchEvent} evt
+ * @return {Promise<Response>}
+ */
+const makeDataResponse = async (page, { clientId }) => {
+  const isOptionsPage = page === pgOptions;
+  const route = (isOptionsPage || init) && (/**@type{[WindowClient]}*/
+    await Promise.all([
+      init,
+      isOptionsPage && clients.get(clientId),
+    ])
+  )[1]?.url?.split('#')[1]?.split('/', 2) || [];
   const res = {
-    opts: getAllOptions(),
-    [url]: url === 'popup' ? await initPopup()
-      : url === 'options' && await getData({ sizes: true }),
+    cfg: getAllOptions(),
+    [page]: await (
+      page === pgPopup ? initPopup() :
+      isOptionsPage && getData(makeOptionsDataQuery(...route))
+    ),
   };
-  return new Response(`var BGDATA=${JSON.stringify(res)}`,
+  return new Response(`var ${BGDATA}=${JSON.stringify(res)}`,
     { headers: { 'cache-control': 'no-cache' } });
 };
 
@@ -33,13 +50,13 @@ global.onactivate = evt => evt.waitUntil(clients.claim());
 /** @param {FetchEvent} evt */
 global.onfetch = async evt => {
   const url = evt.request.url;
-  if (!url.startsWith(extensionRoot)) {
-    // shouldn't happen
-  } else if (url.startsWith(GET_DATA_URL)) {
-    evt.respondWith(makeDataResponse(url.slice(GET_DATA_URL.length + 1)));
-  } else if (/\.user\.js#(\d+)$/.test(url)) {
-    evt.respondWith(Response.redirect(resolveVirtualUrl(evt.request.url)));
-  }
+  const res = url.startsWith(extensionRoot) && (
+    url.startsWith(GET_DATA_URL)
+      ? makeDataResponse(url.slice(GET_DATA_URL.length + 1), evt) :
+    /\.user\.js#\d+$/.test(url)
+      && Response.redirect(resolveVirtualUrl(url))
+  );
+  if (res) evt.respondWith(res);
 };
 
 global.oninstall = evt => {

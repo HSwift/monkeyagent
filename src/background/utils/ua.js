@@ -1,5 +1,5 @@
 import { browserWindows } from '@/common';
-import { listenOnce } from '@/common/browser';
+import browser, { listenOnce } from '@/common/browser';
 import { addOwnCommands, initDependency } from './init';
 
 export const {
@@ -20,18 +20,20 @@ export const CHROME = !IS_FIREFOX ? parseFloat(uaVer) || 1 : undefined;
 /** @type {number|void} DANGER! Until init is done the only sure thing about this value
  * is whether it's truthy, because UA can be overridden by about:config.
  * Using `void` for numeric comparisons like FIREFOX < 100 to be false in Chrome */
-export let FIREFOX = IS_FIREFOX ? parseFloat(uaVer) || 1 : undefined;
+export let FIREFOX = IS_FIREFOX_MV2 = IS_FIREFOX // eslint-disable-line no-global-assign
+  ? parseFloat(uaVer) || 1
+  : undefined;
 
 addOwnCommands({
   UA: () => ua,
 });
 
-initDependency(
+if (!__.TEST) initDependency(
   Promise.all([
     browser.runtime.getPlatformInfo(),
     browser.runtime.getBrowserInfo?.(),
     navUAD?.getHighEntropyValues([kFullVersionList]),
-    IS_FIREFOX ? [] : browserWindows.getAll(),
+    !IS_FIREFOX && browserWindows?.getAll() || [],
   ]).then(([
     { os, arch },
     { name, version } = {},
@@ -52,7 +54,10 @@ initDependency(
     ua[kFullVersionList] = list;
     if (FIREFOX) FIREFOX = parseFloat(version);
     else if (wnd) checkVivaldi(wnd);
-    else browserWindows.onCreated::listenOnce(checkVivaldi);
+    else if (browserWindows) browserWindows.onCreated::listenOnce(checkVivaldi);
+  }).catch(e => {
+    ua.error = e.message;
+    console.error(e);
   })
 );
 

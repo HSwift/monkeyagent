@@ -1,30 +1,43 @@
+import { makePause } from '@/common';
+import { getLocaleString, trueJoin } from '@/common/string';
 import {
-  formatByteLength, getLocaleString, getScriptUpdateUrl, makePause, sendCmdDirectly, trueJoin,
-} from '@/common';
-import { FMT_SIZE_KB_MB, FMT_SIZE_TIGHT, kOrigTag, kTag } from '@/common/consts';
+  FMT_SIZE_KB_MB, FMT_SIZE_TIGHT, INFERRED, kOrigTag, kTag, pgOptions, ROUTE_NEW_SCRIPT,
+} from '@/common/consts';
 import handlers from '@/common/handlers';
 import { loadScriptIcon } from '@/common/load-script-icon';
+import { sendCmdDirectly } from '@/common/messaging';
+import { bgData } from '@/common/options';
+import { route } from '@/common/router';
+import {
+  getScriptsTags, getScriptTags, getScriptUpdateUrl, isAllSitesScript,
+} from '@/common/script';
 import { render } from '@/common/ui';
 import '@/common/ui/favicon';
 import '@/common/ui/style';
+import { formatByteLength, makeOptionsDataQuery } from '@/common/util';
 import {
-  formatSizesStr, kComment, kDescription, kName, kStorageSize, SIZE_TITLES, store, updateTags,
+  ALL, filtersShowAllSites, formatSizesStr, kComment, kDescription, kName, kStorageSize,
+  SIZE_TITLES, store, updateTags,
 } from './utils';
 import App from './views/app';
 
 const NON_WS_RE = /\S/;
 let updateThrottle;
+let allData = bgData[pgOptions];
+delete bgData[pgOptions];
 
-render(App);
 loadData();
+render(App);
 
 /**
  * @param {UIScript} script
  * @param {number[]} sizes
  * @param {string} [code]
+ * @param {boolean} [showAllSites] cached value to skip value access tracking in Vue
  */
-function initScript(script, sizes, code) {
-  const $cache = script.$cache ??= {};
+function initScript(script, sizes, code, showAllSites = filtersShowAllSites.value) {
+  // Calculating everything eagerly now while the object is raw and not a multilayered Vue Proxy
+  const $cache = /**@type{UIScriptCache}*/script.$cache ||= {};
   const { custom, meta } = script;
   const localeName = getLocaleString(meta, kName);
   const desc = [
@@ -43,9 +56,9 @@ function initScript(script, sizes, code) {
     total += val;
     if (val) str += `${SIZE_TITLES[i]}: ${formatByteLength(val, FMT_SIZE_KB_MB)}\n`;
   });
+  $cache.allSites = showAllSites ? isAllSitesScript(script) : null;
   $cache.desc = desc;
   $cache.name = name;
-  $cache.lowerName = name.toLocaleLowerCase();
   $cache.size = formatByteLength(total, FMT_SIZE_TIGHT);
   $cache.sizes = formatSizesStr(str);
   $cache.sizeNum = total;
@@ -58,32 +71,47 @@ function initScript(script, sizes, code) {
   loadScriptIcon(script, store, true, $cache);
 }
 
-export function loadData() {
-  if (__.MV3) sendCmdDirectly('GetInjectorError').then(err => { store.error = err; });
-  const id = (!__.MV3 || !store.busyId) && +store.route.paths[1];
-  return requestData(id)
-  .catch(id && (() => requestData()));
+export function loadData(id) {
+  id ||= +route.paths[1];
+  return (id || store.loaded !== ALL)
+    && requestData(id).catch(id && (() => requestData()));
   /* Catching in order to retry without an id if the id is invalid.
    * Errors will be shown in showUnhandledError. */
 }
 
+/** @return {Promise<VMScript|void>} */
 async function requestData(id) {
-  const allData = BGDATA.options;
-  // Using await on the literal data to give Vue a breath to avoid a long white frame
-  const data = await (allData || sendCmdDirectly('GetData', { id, sizes: true }, { retry: true }));
+  let res;
+  const query = makeOptionsDataQuery(route.paths[0], id);
+  const data = allData ||
+    await sendCmdDirectly('GetData', query, { retry: true });
   const { [SCRIPTS]: allScripts, sizes, ...auxData } = data;
-  Object.assign(store, auxData); // initScripts needs `cache` in store
+  const tags = [];
   const scripts = [];
   const removedScripts = [];
+  const showAllSites = filtersShowAllSites.value;
+  Object.assign(store, auxData); // initScripts needs `cache` in store
+  allData = null;
+  if (!allScripts) return;
   // modifying scripts without triggering reactivity
-  allScripts.forEach((script, i) => {
-    initScript(script, sizes[i]);
-    (script.config.removed ? removedScripts : scripts).push(script);
-  });
+  for (let i = 0; i < allScripts.length; i++) {
+    const script = allScripts[i];
+    const scriptId = script.props.id;
+    if (!id || id === scriptId) {
+      initScript(script, sizes[i], '', showAllSites);
+      if (id) res = script; else getScriptTags(script, tags);
+      (script.config.removed ? removedScripts : scripts).push(script);
+    }
+  }
+  if (!id) store.tags = getScriptsTags([], tags);
   // now we can render
+  if (store.loaded !== ALL) {
+    store.loaded = !!id || query.num || route.paths[1] === ROUTE_NEW_SCRIPT || ALL;
+  }
   store.scripts = scripts;
   store.removedScripts = removedScripts;
-  if (store.loaded !== 'all') store.loaded = !allData && !!id || 'all';
+  if (!query.num) delete store.numbers;
+  return res;
 }
 
 /**
@@ -129,7 +157,7 @@ Object.assign(handlers, {
     // JS engines like V8 deoptimize when accessing an array element out of bounds
     const oldScript = i1 >= 0 ? store.scripts[i1] : i2 >= 0 ? store.removedScripts[i2] : null;
     const script = oldScript
-      || update.meta && store.canRenderScripts && {}; // a new script was just saved or installed
+      || update.meta && store.loaded === ALL && {}; // a new script was just saved or installed
     if (!script) return; // We're in editor that doesn't have data for all scripts
     const removed = update.config?.removed;
     const oldTags = oldScript ? getUniqTags(oldScript) : '';
@@ -164,5 +192,16 @@ Object.assign(handlers, {
   },
   RemoveScripts(ids) {
     store.removedScripts = store.removedScripts.filter(script => !ids.includes(script.props.id));
+  },
+  Visited(data) {
+    if (store.loaded !== ALL) return;
+    let dirty;
+    for (const list of [store.scripts, store.removedScripts]) {
+      for (const /** @type {VMScript} */ scr of list) {
+        const val = data[scr.props.id];
+        if (val) dirty = scr[INFERRED].visit = val;
+      }
+    }
+    if (dirty) store.visited = dirty;
   },
 });

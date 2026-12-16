@@ -1,12 +1,15 @@
-import { BLACKLIST, BLACKLIST_NET, FILE_GLOB_ALL } from '@/common/consts';
-import { DEFAULT_UPDATE_CRON } from './cron';
+import { BLACKLIST, BLACKLIST_NET, FILE_GLOB_ALL, kSortExec } from '@/common/consts';
 
+export const DEFAULT_UPDATE_CRON = '0 12 * * *';
 export const kAutocompleteOnTyping = 'autocompleteOnTyping';
 export const kEditAsString = 'editAsString';
 export const kFiltersPopup = 'filtersPopup';
+export const kFindUrls = 'findUrls';
 export const kGmCookieHttpOnly = 'gmCookieHttpOnly';
 export const kGmDownloadViaApi = 'gmDownloadViaApi';
 export const kKillTrailingSpaceOnSave = 'killTrailingSpaceOnSave';
+export const kMcpHideTabTitle = 'mcpHideTabTitle';
+export const kMcpTabUrl = 'mcpTabUrl';
 export const kPageMenuCommands = 'pageMenuCommands';
 export const kPopupWidth = 'popupWidth';
 export const kShowTrailingSpace = 'showTrailingSpace';
@@ -27,7 +30,17 @@ export const defaultsEditor = {
   [kShowTrailingSpace]: true,
   ...defaultsEditorCommon,
 };
-
+export const defaultsFilters = {
+  /** turned on for new installs in on-installed.js */
+  showAllSites: false,
+  showEnabledFirst: false,
+  showOrder: false,
+  showVisit: false,
+  /** @type {VMScriptSortMode} */
+  sort: kSortExec,
+  viewSingleColumn: false,
+  viewTable: false,
+};
 export default {
   [IS_APPLIED]: true,
   [BLACKLIST]: FILE_GLOB_ALL,
@@ -36,6 +49,10 @@ export default {
   [kUpdateEnabledScriptsOnly]: true,
   [kGmCookieHttpOnly]: false,
   [kGmDownloadViaApi]: false,
+  [kMcpHideTabTitle]: false,
+  /** @type {'hidden' | 'path' | 'query' | 'full'} the last part to keep;
+   * no fragment by default as it may contain a secret e.g. on E2EE sites */
+  [kMcpTabUrl]: 'query',
   [kPageMenuCommands]: false,
   /** @deprecated Kept for backward compatibility; will be removed in the future. */
   autoUpdate: 1,
@@ -74,26 +91,19 @@ export default {
   ffCsp: false,
   ffInject: false,
   xhrInject: false,
-  filters: {
-    /** @type {boolean} */
-    showOrder: false,
-    /** @type {boolean} */
-    showVisit: false,
-    /** @type {'exec'|'exec-' | 'alpha'|'alpha-' | 'author'|'author-' | 'update'|'update-' | 'visit'|'visit-'} */
-    sort: 'exec',
-    /** @type {boolean} */
-    viewSingleColumn: false,
-    /** @type {boolean} */
-    viewTable: false,
-  },
+  filters: defaultsFilters,
   [kFiltersPopup]: {
-    /** @type {'exec' | 'alpha'} */
-    sort: 'exec',
+    /** @type {VMScriptSortMode} */
+    sort: kSortExec,
     enabledFirst: false,
     groupRunAt: true,
-    /** @type {'' | 'hide' | 'group'} where '' = show */
+    /** @type {'' | 'hide' | 'group' | boolean} '' = show, boolean = old VM backup */
     hideDisabled: '',
   },
+  [kFindUrls]: [
+    'https://greasyfork.org/scripts/by-site/%s',
+    'https://openuserjs.org/?q=%s',
+  ].join('\n'),
   editor: defaultsEditor,
   editorTheme: '',
   editorThemeName: null,

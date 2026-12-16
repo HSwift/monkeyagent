@@ -20,10 +20,12 @@
 </template>
 
 <script setup>
-import { ensureArray, getUniqId, i18n, sendCmdDirectly } from '@/common';
+import { getUniqId, i18n } from '@/common';
 import { listenOnce } from '@/common/browser';
-import { kOrigTag, kTag, RUN_AT_RE } from '@/common/consts';
+import { kOrigTag, kTag, cmdUndoImport, RUN_AT_RE, TAB_SETTINGS } from '@/common/consts';
+import { sendCmdDirectly } from '@/common/messaging';
 import options from '@/common/options';
+import { route } from '@/common/router';
 import { showConfirmation } from '@/common/ui';
 import { kOptionsJson, kStorageJson, kUserJs, zipOrUnzip } from '@/common/zip';
 import {
@@ -31,6 +33,7 @@ import {
 } from '../../utils';
 import { onActivated, onMounted, reactive, ref } from 'vue';
 import SettingCheck from '@/common/ui/setting-check';
+import { ensureArray } from '@/common/util';
 
 const reports = reactive([]);
 const buttonImport = ref();
@@ -51,10 +54,8 @@ onMounted(() => {
 onActivated(() => {
   if (++store.isEmpty === 2) {
     const btn = buttonImport.value;
-    if (btn.getBoundingClientRect().y > innerHeight / 2) {
-      btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-    setTimeout(() => btn.focus());
+    btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    btn.click();
   }
 });
 
@@ -115,7 +116,7 @@ async function doImportBackup(fileBlob) {
   });
   if (!undoPort) {
     now = ' ▶ ' + new Date().toLocaleTimeString();
-    undoPort = chrome.runtime.connect({ name: 'undoImport' });
+    undoPort = chrome.runtime.connect({ name: cmdUndoImport });
     await new Promise(resolveOnUndoMessage);
   }
   for (const filename in files) {
@@ -166,11 +167,11 @@ async function doImportBackup(fileBlob) {
         props: {
           lastModified: more.lastModified
             || more.props?.lastModified // Import data from Tampermonkey
-            || (decodedTime = +zipTimeToDate(time) || now),
+            || (decodedTime = time || now),
           lastUpdated: more.lastUpdated
             || more.props?.lastUpdated // Import data from Tampermonkey
             || decodedTime
-            || +zipTimeToDate(time)
+            || time
             || now,
         },
       },
@@ -239,16 +240,6 @@ async function doImportBackup(fileBlob) {
   function toStringArray(data) {
     return ensureArray(data).filter(item => typeof item === 'string');
   }
-  function zipTimeToDate(time) {
-    return new Date(
-      /*Y*/((time >> 25) & 0x7f) + 1980,
-      /*M*/(time >> 21) & 0x0f - 1,
-      /*D*/(time >> 16) & 0x1f,
-      /*h*/(time >> 11) & 0x1f,
-      /*m*/(time >> 5) & 0x3f,
-      /*s*/(time & 0x1f) * 2,
-    );
-  }
 }
 
 async function undoImport() {
@@ -285,7 +276,7 @@ function initDragDrop(targetElement) {
     await importBackup(file);
   };
   return () => {
-    const isSettingsTab = store.route.hash === TAB_SETTINGS;
+    const isSettingsTab = route.hash === TAB_SETTINGS;
     const onOff = isSettingsTab ? addEventListener : removeEventListener;
     onOff('dragend', onDragEnd);
     onOff('dragleave', onDragLeave);

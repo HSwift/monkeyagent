@@ -1,17 +1,22 @@
-import { i18n, ignoreChromeErrors, makeDataUri, noop } from '@/common';
+import { i18n, ignoreChromeErrors, noop } from '@/common';
+import browser from '@/common/browser';
 import { registerInjector } from '@/common/browser-scripts-api';
-import { BLACKLIST } from '@/common/consts';
+import { AREA_TOP, BLACKLIST, TAB_SETTINGS } from '@/common/consts';
+import { BROWSER_ACTION, extensionManifestAction, ICON_PREFIX } from '@/common/consts-ext';
 import loadIconData from '@/common/load-icon-data';
-import { addOwnCommands, commands, init } from './init';
+import { makeDataUri } from '@/common/string';
+import { addOwnCommands, commands, contextMenus, init } from './init';
 import { installedOver } from './on-installed';
 import { getOption, hookOptions, setOption } from './options';
-import { popupTabs } from './popup-tracker';
-import { clearFrameData, isTopFrame } from './preinject-core';
-import sessionData, { badges, flushSession, kBadges } from './session-data';
+import { popupPorts } from './popup-tracker';
+import { clearFrameData } from './preinject-core';
+import { badges, isNewSession } from './session-data';
 import storage, { S_CACHE } from './storage';
-import { forEachTab, getTabUrl, injectableRe, openDashboard, tabsOnRemoved, tabsOnUpdated } from './tabs';
+import {
+  forEachTab, getArea, getTabUrl, injectableRe, openDashboard, tabsOnRemoved, tabsOnUpdated,
+} from './tabs';
 import { testBlacklist } from './tester';
-import { CMD_PREFIX, contextMenus, handlePageMenuCommand } from './page-menu-commands';
+import { CMD_PREFIX, handlePageMenuCommand } from './page-menu-commands';
 import { FIREFOX, ua } from './ua';
 
 /** 1x + HiDPI 1.5x, 2x */
@@ -25,15 +30,15 @@ const SIZES = !FIREFOX
 const iconCache = {};
 const iconDataCache = {};
 /** @return {string | Promise<string>} */
-export const getImageData = url => iconCache[url] || (iconCache[url] = loadIcon(url));
+export const getImageData = url => iconCache[url] ||= loadIcon(url);
 // Firefox Android does not support such APIs, use noop
 const browserAction = browser[__.MV3 ? 'action' : 'browserAction'];
 const KEY_SHOW_BADGE = 'showBadge';
 const KEY_BADGE_COLOR = 'badgeColor';
 const KEY_BADGE_COLOR_BLOCKED = 'badgeColorBlocked';
 const titleBlacklisted = i18n('failureReasonBlacklisted');
-const titleDefault = extensionManifest[BROWSER_ACTION].default_title;
-const iconDefault = extensionManifest[BROWSER_ACTION].default_icon[16].match(/\d+(\w*)\./)[1];
+const titleDefault = extensionManifestAction.default_title;
+const iconDefault = extensionManifestAction.default_icon[16].match(/\d+([a-z]*)\./)[1];
 const titleDisabled = i18n('menuScriptDisabled');
 const titleNoninjectable = i18n('failureReasonNoninjectable');
 const titleSkipped = i18n('skipScriptsMsg');
@@ -78,7 +83,7 @@ init.then(async () => {
   showBadge = getOption(KEY_SHOW_BADGE);
   badgeColor = getOption(KEY_BADGE_COLOR);
   badgeColorBlocked = getOption(KEY_BADGE_COLOR_BLOCKED);
-  if (!sessionData.init) {
+  if (isNewSession) {
     forEachTab(updateState);
     if (!isApplied) setIcon(); // sets the dimmed icon as default
   }
@@ -119,7 +124,6 @@ contextMenus?.onClicked.addListener(async ({ menuItemId: id, frameId }, tab) => 
 tabsOnRemoved.addListener(async id => {
   if (init) await init;
   delete badges[id];
-  if (__.MV3) flushSession(kBadges, badges);
 });
 if (__.MV3) {
   chrome.webNavigation.onCommitted.addListener(info => {
@@ -127,7 +131,7 @@ if (__.MV3) {
       // Clear keepAlive for previous page if GetInjected won't be called after navigation
       // e.g. when this is a non-injectable URL like chrome: or about: or blocked by policy.
       clearFrameData(info.tabId, info.frameId);
-      if (isTopFrame(info)) onTabUpdated(info.tabId, info);
+      if (getArea(info) & AREA_TOP) onTabUpdated(info.tabId, info);
     }
   }, {
     // A webpage may be navigated to a non-injectable page so we need to reset the badge.
@@ -159,7 +163,6 @@ async function onTabUpdated(tabId, { url, status }, tab) {
   } else if (__.MV3 && !tab/*onCommitted*/ && badges[tabId]) {
     // Resetting, but not updating the UI yet, waiting for scripts to run or tab load
     delete badges[tabId];
-    flushSession(kBadges, badges);
   }
 }
 
@@ -173,8 +176,7 @@ function resetBadgeData(tabId, isInjected) {
   data[kFrameId] = undefined;
   data[INJECT] = isInjected;
   // Notify popup about non-injectable tab
-  if (!isInjected) popupTabs[tabId]?.postMessage(null);
-  if (__.MV3) flushSession(kBadges, badges);
+  if (!isInjected) popupPorts.get(tabId)?.postMessage(null);
   return data;
 }
 

@@ -1,8 +1,11 @@
-import { browserWindows, getActiveTab, i18n, makePause, noop, sendTabCmd } from '@/common';
+import { browserWindows, getActiveTab, i18n, makePause, noop } from '@/common';
 import browser from '@/common/browser';
+import { AREA_INCOGNITO, AREA_TOP, ROUTE_NEW_SCRIPT, TAB_SCRIPTS } from '@/common/consts';
+import { extensionOptionsPage, extensionRoot } from '@/common/consts-ext';
+import { sendTabCmd } from '@/common/messaging';
 import { addOwnCommands, addPublicCommands, commands, init } from './init';
 import { getOption } from './options';
-import sessionData, { flushSession, kTabOpeners, tabOpeners } from './session-data';
+import sessionData, { tabOpeners } from './session-data';
 import { testScript } from './tester';
 import { getDomain } from './tld';
 import { CHROME } from './ua';
@@ -10,7 +13,7 @@ import { vetUrl } from './url';
 
 const openerTabIdSupported = !IS_FIREFOX // supported in Chrome
   || !!(global.AbortSignal && browserWindows); // and FF57+ except mobile
-const EDITOR_ROUTE = extensionOptionsPage + ROUTE_SCRIPTS + '/'; // followed by id
+const EDITOR_ROUTE = `${extensionOptionsPage}#${TAB_SCRIPTS}/`; // followed by id
 export const NEWTAB_URL_RE = regex`
 ^(
   about:(home|newtab) # Firefox
@@ -21,6 +24,20 @@ export const NEWTAB_URL_RE = regex`
   )
 )$
 `;
+// TODO: implement support for incognito tabs in MV2 which uses spanning incoginito mode
+/** @param {
+ *  | chrome.webNavigation.WebNavigationTransitionCallbackDetails
+ *  | chrome.webRequest.WebRequestDetails
+ *  | browser.webRequest._OnSendHeadersDetails
+ *  | browser.webRequest._OnHeadersReceivedDetails } info */
+export const getArea = info =>
+  (!info.frameId || info.frameType === 'outermost_frame' ? AREA_TOP : 0) +
+  (IS_FIREFOX && info.incognito ? AREA_INCOGNITO : 0);
+/** @param {boolean} isTop
+ *  @param {chrome.tabs.Tab} tab */
+export const getFrameArea = (tab, isTop) =>
+  (isTop ? AREA_TOP : 0) +
+  (IS_FIREFOX && tab.incognito ? AREA_INCOGNITO : 0);
 /** @returns {string|number} documentId for a pre-rendered top page, frameId otherwise */
 export const getFrameDocId = (isTop, docId, frameId) => (
   isTop === 2 && docId || frameId
@@ -72,8 +89,8 @@ addOwnCommands({
    * @param {VMMessageSender} [src]
    */
   async OpenEditor(pathId, src) {
-    return openDashboard(`${SCRIPTS}/${
-      pathId || `_new/${src?.tab?.id || (await getActiveTab()).id}`
+    return openDashboard(`${TAB_SCRIPTS}/${
+      pathId || `${ROUTE_NEW_SCRIPT}/${src?.tab?.id || (await getActiveTab()).id}`
     }`, src);
   },
   OpenDashboard: openDashboard,
@@ -99,17 +116,15 @@ tabsOnRemoved.addListener(async (id) => {
   if (openerId >= 0) {
     sendTabCmd(openerId, 'TabClosed', id);
     delete tabOpeners[id];
-    if (__.MV3) flushSession(kTabOpeners, tabOpeners);
   }
 });
 
 (async () => {
   // FF68+ can't fetch file:// from extension context but it runs content scripts in file:// tabs
-  const fileScheme = IS_FIREFOX
-    || await new Promise(r => chrome.extension.isAllowedFileSchemeAccess(r));
+  const fileScheme = IS_FIREFOX || await browser.extension.isAllowedFileSchemeAccess();
   fileSchemeRequestable = !IS_FIREFOX && fileScheme;
   // Since users in FF can override UA we detect FF 90 via feature
-  if (IS_FIREFOX && [].at || CHROME >= 88) {
+  if (IS_FIREFOX && [].at || CHROME >= 88 || __.MV3) {
     injectableRe = fileScheme ? /^(https?|file):/ : /^https?:/;
   } else if (!fileScheme) {
     injectableRe = /^(ht|f)tps?:/;
@@ -139,7 +154,7 @@ export async function openDashboard(route, src) {
   for (const tab of await browser.tabs.query({ url: extensionOptionsPage })) {
     const tabUrl = tab.url;
     // query() can't handle #hash so it returns tabs both with #hash and without it
-    if (tabUrl === url || !route && tabUrl === url + ROUTE_SCRIPTS) {
+    if (tabUrl === url || !route && tabUrl === `${url}#${TAB_SCRIPTS}`) {
       browserWindows?.update(tab[kWindowId], { focused: true });
       return browser.tabs.update(tab.id, { active: true });
     }
@@ -262,7 +277,6 @@ export async function tabOpen({
   }
   if (!isInternal && newTab.id != null && srcTab.id != null) {
     tabOpeners[newTab.id] = srcTab.id;
-    if (__.MV3) flushSession(kTabOpeners, tabOpeners);
   }
   return isInternal ? newTab : { id: newTab.id };
 }

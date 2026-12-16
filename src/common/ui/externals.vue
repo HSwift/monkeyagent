@@ -20,10 +20,11 @@
       </dl>
     </div>
     <div class="contents pos-rel flex-1">
-      <KeepAlive :key="data.key" :max="10" ref="$body">
-      <img v-if="data.img" :src="data.img">
+      <KeepAlive max="10" ref="$body">
+      <img v-if="data.img" :src="data.img" :key="data.key">
       <VmCode
         v-else
+        :key="data.key"
         class="abs-full"
         :value="data.code"
         ref="$code"
@@ -40,10 +41,12 @@
 
 <script setup>
 import { computed, nextTick, onActivated, onDeactivated, ref, watch, watchEffect } from 'vue';
-import { dataUri2text, formatByteLength, getFullUrl, i18n, makeDataUri, sendCmdDirectly }
-  from '@/common';
+import { i18n } from '@/common';
+import { sendCmdDirectly } from '@/common/messaging';
+import { getFullUrl, makeDataUri } from '@/common/string';
 import VmCode from '@/common/ui/code';
 import { focusMe, hasKeyModifiers } from '@/common/ui/index';
+import { dataUri2text, formatByteLength } from '@/common/util';
 
 const props = defineProps(['value', 'cmOptions', 'commands', 'install', 'updatedDep']);
 const $body = ref();

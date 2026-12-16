@@ -1,3 +1,16 @@
+allSitesOption:
+  description: Option in the dashboard, $1 is replaced with the translation for
+  message: Pokaż tag $1 dla skryptów globalnych
+allSitesOptionHint:
+  description: >-
+    Tooltip of the option in the dashboard, "$1" is replaced with a translation
+    for "Keep original" option.
+  message: "Skrypt globalny działa wszędzie. W\_jego ustawieniach możesz ograniczyć go do określonych witryn (odznacz „$1”), co pozwoli poprawić wydajność."
+allSitesTag:
+  description: >-
+    All-lowercase hyphenated tag shown in the dashboard as "#tag" without
+    quotes.
+  message: wszystkie-witryny
 batchActionDisable:
   description: Tooltip for batch disable (first click).
   message: Wyłącz wszystkie skrypty
@@ -64,6 +77,9 @@ buttonEditClickHint:
   message: >-
     Możesz także kliknąć prawym przyciskiem myszy, z Ctrl, kółkiem myszy na
     nazwie skryptu.
+buttonEditClickHintTouch:
+  description: Tooltip for the Edit button in popup on a touch device.
+  message: Możesz również przytrzymać nazwę skryptu.
 buttonEmptyRecycleBin:
   description: Button to empty the recycle bin.
   message: Opróżnij kosz teraz!
@@ -99,6 +115,11 @@ buttonNewFromFile:
 buttonOK:
   description: OK button on dialog.
   message: OK
+buttonOpenExtensionDetails:
+  description: >-
+    Button in the dashboard banner that opens the extension details page in
+    chrome://extensions.
+  message: Otwórz szczegóły rozszerzenia
 buttonRecycleBin:
   description: Button to list scripts in recycle bin.
   message: Kosz
@@ -123,6 +144,9 @@ buttonResetSettings:
 buttonRestore:
   description: Button to restore a removed script.
   message: Przywróć
+buttonRetry:
+  description: Button to try a failed action again.
+  message: Ponów
 buttonSave:
   description: Button to save modifications of a script.
   message: Zapisz
@@ -212,6 +236,9 @@ descEditorOptionsVM:
     (<code>0</code> = wyłączone), <code>killTrailingSpaceOnSave</code>
     automatycznie usuwa końcowe spacje w każdym wierszu podczas zapisywania,
     <code>showTrailingSpace</code> pokazuje końcowe spacje jako kropki.
+descFindUrls:
+  description: Description of the script search sources setting.
+  message: "Jeden szablon adresu URL w\_każdym wierszu. Symbol <%s> jest zastępowany nazwą witryny, na przykład <youtube.com>."
 descScriptTemplate:
   description: Description of script template section.
   message: >-
@@ -296,7 +323,7 @@ failureReasonNoninjectable:
   description: >-
     Shown for URLs that cannot be processed (same places as
     failureBlacklistedUrl)
-  message: "Violentmonkey nie może uruchamiać skryptów użytkownika na tej stronie\n(typowe przykłady: interfejs przeglądarki, rozszerzenia, zablokowane przez zasady, strona wyszukiwarki w\_Operze)"
+  message: "Violentmonkey nie może uruchamiać skryptów użytkownika na tej stronie\n(typowe przykłady: interfejs przeglądarki, rozszerzenia, zablokowane przez zasady, witryna wyszukiwarki w\_Operze)"
 failureReasonRestarted:
   description: Shown in the popup.
   message: >-
@@ -333,7 +360,7 @@ filterLastVisitOrder:
   message: według data ostatniej wizyty
 filterLastVisitOrderTooltip:
   description: Tooltip for option to sort scripts.
-  message: Data ostatniej wizyty na dowolnej stronie objętej działaniem tego skryptu.
+  message: "Data ostatniej wizyty w\_dowolnej witrynie objętej działaniem tego skryptu."
 filterScopeAll:
   description: Option in dashboard's search scope filter.
   message: Wszędzie
@@ -401,6 +428,9 @@ hintRecycleBin:
 hintUseDownloadURL:
   description: Shown as a place holder for @updateURL when it is not assigned
   message: Użyj @downloadURL
+hintUserScriptsBanner:
+  description: Title of the dashboard banner shown when the browser blocks userscripts.
+  message: Twoje skrypty użytkownika nie są uruchomione
 hintVacuum:
   description: Hint for vacuuming data.
   message: >-
@@ -430,6 +460,10 @@ labelAbout:
 labelAdvanced:
   description: Label for button to show advanced settings.
   message: Zaawansowane
+labelAllSites:
+  description: NEW_LOCALE_ITEM
+  message: ''
+  touched: false
 labelAllowUpdate:
   description: Option to allow checking updates for a script.
   message: Zezwalaj na aktualizację
@@ -546,10 +580,8 @@ labelExportScriptData:
   description: Option to export script data along with scripts.
   message: Eksportuj dane skryptów
 labelExposeStatus:
-  description: Option in advanced settings.
-  message: >-
-    Pokazuj informację o obecnie zainstalowanej wersji skryptu na jego stronie
-    listingu w katalogach: $1
+  description: Option in advanced settings. $1 is a list "greasyfork.org, sleazyfork.org"
+  message: "Witryny, którym zezwolono na sprawdzanie numeru wersji Twojego skryptu w\_celu wyświetlenia przycisku aktualizacji: $1"
 labelFastInject:
   description: (`$1` will be shown as `page`) Option in Advanced settings.
   message: Alternatywny tryb $1
@@ -672,6 +704,9 @@ labelMcpGrantTitle:
 labelMcpGuide:
   description: Link text pointing to the MCP setup guide.
   message: Dowiedz się, jak połączyć agenta AI
+labelMcpHideTabTitle:
+  description: Checkbox in the MCP section in settings.
+  message: Ukryj tytuły kart przed agentem
 labelMcpNoRequests:
   description: Shown when no MCP server is connected and no request is pending.
   message: Brak oczekujących żądań.
@@ -683,9 +718,45 @@ labelMcpNoTabs:
 labelMcpPending:
   description: Shown when an MCP server requests a connection. $1 is the port number.
   message: "Serwer MCP na porcie $1 chce odczytać i\_edytować Twoje skrypty. Zatwierdź tylko wtedy, gdy to Ty go uruchomiłeś."
+labelMcpPrivacy:
+  description: Title of a collapsible group of options in the MCP section in settings.
+  message: Opcje prywatności
+labelMcpTabId:
+  description: >-
+    Column header of the tab ID in the MCP tab list. The user tells this number
+    to the AI agent to point at a tab.
+  message: Identyfikator
+labelMcpTabUrl:
+  description: >-
+    Label of radio buttons in the MCP section in settings. Values: hidden, path
+    only, without fragment, full.
+  message: 'Adresy URL kart przesłane do agenta:'
+labelMcpTabUrlFull:
+  description: >-
+    Name of an option for tab URLs sent to an AI agent. An example URL is shown
+    after it.
+  message: pełne
+labelMcpTabUrlHidden:
+  description: Name of an option for tab URLs sent to an AI agent.
+  message: ukryte
+labelMcpTabUrlPath:
+  description: >-
+    Name of an option for tab URLs sent to an AI agent. An example URL is shown
+    after it.
+  message: tylko ścieżka
+labelMcpTabUrlQuery:
+  description: >-
+    Name of an option for tab URLs sent to an AI agent. An example URL is shown
+    after it.
+  message: bez fragmentu (zalecane)
 labelMcpTabs:
   description: Column header of the tab title in the MCP tab list.
   message: Karty
+labelMcpUnreachable:
+  description: >-
+    Shown when Violentmonkey stopped retrying to reach the MCP server. $1 is the
+    port number.
+  message: 'Serwer MCP na porcie $1: niedostępny'
 labelName:
   description: Label of script name.
   message: 'Nazwa skryptu:'
@@ -792,15 +863,12 @@ labelSyncGitCreateMethod:
     Label for the Git file-creation-method select, matching the createMethod
     option key.
   message: 'Metoda tworzenia pliku:'
-labelSyncGitOwner:
-  description: Label for the Git repository owner input.
-  message: 'Właściciel:'
 labelSyncGitPathPrefix:
   description: Label for the Git path-prefix input (folder within the repo).
   message: 'Prefiks ścieżki:'
-labelSyncGitRepo:
-  description: Label for the Git repository name input.
-  message: 'Repozytorium:'
+labelSyncGitRepoUrl:
+  description: Label for the Git repository URL input.
+  message: 'Adres URL repozytorium:'
 labelSyncGitToken:
   description: Label for the Git access token input.
   message: 'Token dostępu:'
@@ -850,6 +918,11 @@ labelTags:
 labelTheme:
   description: Label for the visual theme option.
   message: 'Motyw: '
+labelTopLevelAwait:
+  description: >-
+    Label of a script setting in custom meta data editor, $1 is replaced with
+    <await>
+  message: 'Najwyższy poziom $1: '
 labelTranslator:
   description: Label of translator.
   message: 'Tłumacze: '
@@ -897,7 +970,7 @@ labelXhrInjectHint:
     ukryć na dobre, klikając je prawym przyciskiem myszy.
 labelXhrInjectNote:
   description: Shown to the right of "synchronous page mode" in options.
-  message: (z wyjątkiem okna prywatnego i witryn z wyłączonymi ciasteczkami)
+  message: "(z wyjątkiem okna prywatnego i\_witryn z\_wyłączonymi ciasteczkami)"
 lastSync:
   description: Label for last sync timestamp.
   message: Ostatnia synchronizacja o $1
@@ -932,7 +1005,13 @@ menuFeedback:
   message: Opinie
 menuFindScripts:
   description: Menu item to find scripts for a site.
-  message: Znajdź skrypty dla tej strony
+  message: Znajdź skrypty dla tej witryny
+menuFindScriptsShort:
+  description: >-
+    Short label in popup menu before script search site favicons. Don't forget
+    the space after ":" if the translated language separates words with spaces.
+  message: 'Znajdź skrypty: '
+  touched: false
 menuInjectionFailed:
   description: Injection error.
   message: Nie można wstrzyknąć niektórych skryptów.
@@ -1110,7 +1189,7 @@ msgSyntaxError:
   message: Błąd składni?
 msgTardyMatch:
   description: Shown in popup for scripts that missed their chance to run.
-  message: "Skrypt nie istniał lub nie pasował do bieżącego adresu URL w\_momencie ładowania strony. Dzieje się tak na stronach typu Single-Page Application (SPA), takich jak Facebook lub Instagram, gdzie nawigacja odbywa się bez przeładowania strony. Odśwież kartę, aby uruchomić skrypt albo zastosuj @match dla całej strony i\_wykrywaj zmiany za pomocą API MutationObserver lub window.navigation."
+  message: "Skrypt nie istniał lub nie pasował do bieżącego adresu URL w\_momencie ładowania strony. Dzieje się tak w\_witrynach typu Single-Page Application (SPA), takich jak Facebook lub Instagram, które wykorzystują mechanizm pozorowanej nawigacji. Odśwież kartę, aby uruchomić skrypt albo zastosuj @match dla całej witryny i\_wykrywaj zmiany za pomocą API MutationObserver lub window.navigation."
 msgUpdated:
   description: Message shown when a script is updated/reinstalled.
   message: Skrypt zaktualizowany.
@@ -1180,6 +1259,9 @@ popupSettings:
 popupSettingsHint:
   description: Hint for the config button in the popup
   message: 'Prawy przycisk myszy: ustawienia wyskakującego okienka'
+popupSettingsHintTouch:
+  description: Hint for the config button in the popup on a touch device
+  message: 'Przytrzymanie: ustawienia wyskakującego okienka'
 readonly:
   description: Text in the editor's header for non-editable scripts.
   message: Tylko odczyt
@@ -1253,6 +1335,11 @@ titleBadgeColorBlocked:
   message: >-
     Kolor plakietki, kiedy witryna nie nadaje się do wstrzykiwania (jest na
     czarnej liście lub nie jest obsługiwana)
+titleLargeScript:
+  description: Tooltip of the size of a large script. $1 is the size, e.g. 3.5 MB.
+  message: >-
+    Duży skrypt ($1). Przeglądarka wczytuje go na każdej stronie, na której jest
+    on uruchamiany.
 titleSearchHint:
   description: Hover title for search icon in dashboard.
   message: |-
@@ -1264,6 +1351,9 @@ titleSearchHintV2:
     Hover title for search icon in dashboard. Do not translate content between
     <code>...</code>.
   message: "* Warunki są oddzielone spacjami\n* Wszystkie warunki muszą zostać spełnione\n* Wielkość liter nie ma znaczenia w\_przypadku warunków zapisanych małymi literami (bez cudzysłowów) lub poprzedzonych przedrostkiem <code>re:</code>\n* Wielkość liter ma znaczenie w\_przypadku zapisów mieszanych, tekstów ujętych w\_cudzysłów oraz wyrażeń typu <code>/re/</code> (bez flagi „i”)\n* Wyszukiwanie według metadanych: <code>\"Awesome Script\" \"Description\"</code>\n* Wyszukiwanie według tagów: <code>tag1 #tag2</code>\n* Wyszukiwanie według nazwy skryptu: <code>name:\"awesome name\"</code>\n* Wyszukiwanie według kodu skryptu: <code>code:\"awesome code\"</code>\n* Wyszukiwanie negatywne: <code>!#tag2 !name:\"unwanted\"</code>\n* Wyrażenia regularne: <code>/\\w+?/</code>, <code>/\\w+?/gi</code>, <code>name:/\\w+?/</code>, <code>name+re:\"\\w+? with space\"</code>"
+titleSyncGitApiBase:
+  description: Hover title for the Git API base URL input.
+  message: "Bazowy adres URL API tego serwera. Musi on znajdować się w\_domenie hosta repozytorium lub w\_jej poddomenie."
 titleSyncGitCreateMethod:
   description: >-
     Hover title for the Git file-creation-method select, explaining when to
@@ -1277,6 +1367,15 @@ titleSyncGitPathPrefix:
 titleSyncGitToken:
   description: Hover title for the Git access token input, clarifying required permissions.
   message: "Wymaga uprawnień do odczytu i\_zapisu zawartości repozytorium (repozytorium musi już istnieć)."
+toggleIncognito:
+  description: Label of incognito mode icon.
+  message: Tryb incognito + tryb normalny
+toggleIncognitoNot:
+  description: Label of incognito mode icon.
+  message: "Tylko w\_trybie normalnym"
+toggleIncognitoOnly:
+  description: Label of incognito mode icon.
+  message: "Tylko w\_trybie incognito"
 toggleInjection:
   description: Label for a keyboard shortcut.
   message: Przełącz tryb wstrzykiwania skryptu użytkownika
@@ -1330,3 +1429,6 @@ visitWebsite:
   description: Label for link to open Violentmonkey website.
   message: Odwiedź stronę internetową rozszerzenia
   touched: false
+vivaldiRuntimeBug:
+  description: NEW_LOCALE_ITEM
+  message: "Zamknij kartę ręcznie lub kliknik poniżej przycisk „Odśwież kartę”, ponieważ z\_powodu błędu przeglądarki karta nie została poprawnie zainicjowana."

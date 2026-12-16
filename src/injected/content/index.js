@@ -1,13 +1,14 @@
+import { vivaldiRuntimeBug } from '@/common/browser'; // eslint-disable-line no-restricted-imports
 import * as bridge from './bridge';
 import { onClipboardCopy } from './clipboard';
 import { injectPageSandbox, injectScripts } from './inject';
-import { setLogCapture } from './logs';
+import { enableLogCapture } from './logs';
 import { setMcp } from './mcp';
 import './notifications';
 import { download } from './requests';
 import './tabs';
 import { sendCmd } from './util';
-import { isEmpty, XHR_COOKIE_RE } from '../util';
+import { isEmpty, kLogCapture, kSessionId, XHR_COOKIE_RE } from '../util';
 import { Run, finish } from './cmd-run';
 
 // Make sure to call obj::method() in code that may run after CONTENT userscripts
@@ -36,7 +37,7 @@ async function init() {
   const info = data.info;
   const injectInto = data[INJECT_INTO];
   // Decided by the host when it replies, so it travels with the injection below
-  setLogCapture(data[kLogCapture]);
+  if (data[kLogCapture]) enableLogCapture();
   bridge.init(data);
   if (IS_FIREFOX && !data.clipFF) {
     off('copy', onClipboardCopy, true);
@@ -94,8 +95,10 @@ bridge.addHandlers({
   UpdateValue: REIFY,
 });
 
-init().catch(IS_FIREFOX && logging.error);
-// Firefox can't show exceptions in content scripts
+if (!__.MV3 || !vivaldiRuntimeBug) {
+  init().catch(IS_FIREFOX && logging.error);
+  // Firefox can't show exceptions in content scripts
+}
 
 async function getRegistration(viaMessaging) {
   if (__.DEBUG) viaMessaging.then(console.info.bind(null, 'GetInjected'));

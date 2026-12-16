@@ -1,8 +1,11 @@
-import { bindEvents, CONSOLE_METHODS, fireBridgeEvent, META_STR } from '../util';
+import {
+  bindEvents, CONSOLE_METHODS, fireBridgeEvent, ID_BAD_REALM, ID_INJECTING, kLogCapture, kSessionId,
+  META_STR,
+} from '../util';
 import * as bridge from './bridge';
 import { Run } from './cmd-run';
 import { elemByTag, makeElem, nextTask, onElement, sendCmd } from './util';
-import { isLogCapture } from './logs';
+import { enabled as logCapture } from './logs';
 
 const kWrappedJSObject = 'wrappedJSObject';
 let tardyQueue;
@@ -10,7 +13,6 @@ export let injectedInfo;
 export let injectedRealms;
 /** @type {{[runAt: VMScriptRunAt]: VMInjection.Script[]}} */
 let contLists, pageLists;
-/** @type {?boolean} */
 let pageInjectable;
 let frameEventWnd;
 /** @type {ShadowRoot} */
@@ -34,6 +36,7 @@ if (!__.MV3) bridge.addHandlers({
 });
 
 export function injectPageSandbox(data) {
+  let acks = 0;
   pageInjectable = false;
   const VAULT_WRITER = data[kSessionId] + 'VW';
   const VAULT_WRITER_ACK = VAULT_WRITER + '*';
@@ -104,7 +107,7 @@ export function injectPageSandbox(data) {
   function startHandshake() {
     /* With `once` the listener is removed before DOMNodeInserted is dispatched by appendChild,
      * otherwise a same-origin parent page could use it to spoof the handshake. */
-    window::on(handshakeId, handshaker, { capture: true, once: true });
+    window::on(handshakeId, handshaker, true);
     inject({
       code: `(${VMInitInjection})(${IS_FIREFOX},'${handshakeId}','${vaultId}')()`
         + `\n//# sourceURL=${VM_UUID}sandbox/injected-web.js`,
@@ -113,10 +116,17 @@ export function injectPageSandbox(data) {
     window::off(handshakeId, handshaker, true);
   }
   function handshaker(evt) {
-    pageInjectable = true;
     evt::stopImmediatePropagation();
-    bridge.setPost(bindEvents(contentId, webId, bridge.onHandle, true));
-    fireBridgeEvent(`${handshakeId}*`, [webId, contentId]);
+    if (!acks) {
+      // first dispatch from page may come before the browser enforced CSP
+      acks++;
+      fireBridgeEvent(handshakeId + HANDSHAKE_ACK, [webId, contentId]);
+    } else {
+      // second dispatch arguably confirms the page keeps running our code
+      pageInjectable = true;
+      /*@__INLINE__*/
+      bridge.setPost(bindEvents(contentId, webId, bridge.onHandle, true));
+    }
   }
 }
 
@@ -330,7 +340,11 @@ function injectAll(runAt) {
     const lists = inPage ? pageLists : contLists;
     const items = lists?.[runAt];
     if (items) {
-      bridge.post('ScriptData', { items, info: injectedInfo[realm], logCapture: isLogCapture() }, realm);
+      bridge.post('ScriptData', {
+        items,
+        info: injectedInfo[realm],
+        [kLogCapture]: logCapture,
+      }, realm);
       injectedInfo[realm] = false; // must be a sendable value to have own prop in the receiver
       injectedRealms[realm] = true;
       for (const { id, meta: { grant } } of items) {
@@ -362,7 +376,10 @@ async function injectPageList(runAt) {
 
 function setupContentInvoker() {
   invokeContent = VMInitInjection(IS_FIREFOX)(bridge.onHandle, logging);
-  const postViaBridge = bridge.post;
+  const postViaBridge = bridge.post || (
+    __.DEV || __.DEBUG ? logging.trace.bind(logging, 'Web bridge is unavailable:')
+      : () => {} // silently ignoring should be safe as it's only for multi-frame Command
+  );
   bridge.setPost((cmd, params, realm, node) => {
     (realm === CONTENT ? invokeContent : postViaBridge)(cmd, params, undefined, node);
   });

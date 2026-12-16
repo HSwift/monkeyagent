@@ -2,19 +2,25 @@
   <div ref="$el" class="tab-settings" :data-show-advanced="settings.showAdvanced">
     <h1 v-text="i18n('labelSettings')"></h1>
     <section>
+      <tooltip :content="i18n('labelGmDownloadViaApiHint')">
+        <setting-check
+          v-model="dlApi"
+          :name="kGmDownloadViaApi" :label="i18n('labelGmDownloadViaApi')"
+          :data-needs-grant="!store.downloads && dlApi && !granting ? 1 : 0"
+          @click="requestDownloadsPermission"
+        />
+        <button class="ml-1" v-text="i18n('labelGrantPermission')"
+                @click="requestDownloadsPermission()" />
+      </tooltip>
+      <div>
+        <setting-check name="pageMenuCommands" :label="i18n('labelPageMenuCommands')"/>
+      </div>
       <tooltip :content="i18n('labelHttpOnlyCookieHint')">
         <setting-check :name="kGmCookieHttpOnly">
           <span>{{
             i18n('labelHttpOnlyCookie')
-          }} <ruby v-text="i18n('labelScriptOptionRequired')"/></span>
+          }} <ruby v-text="i18n('labelScriptOptionRequired')" class="inline-block"/></span>
         </setting-check>
-      </tooltip>
-      <tooltip :content="i18n('labelGmDownloadViaApiHint')">
-        <setting-check
-          :name="kGmDownloadViaApi" :label="i18n('labelGmDownloadViaApi')" ref="$dlApi"
-          :data-needs-grant="!store[kDownloads] && $dlApi?.value && !granting ? 1 : 0" />
-        <button class="ml-1" v-text="i18n('labelGrantPermission')"
-                @click="requestDownloadsPermission" />
       </tooltip>
     </section>
     <section class="mb-1c">
@@ -52,9 +58,7 @@
     <vm-mcp/>
     <details v-for="(obj, key) in {showAdvanced: settings}" :key :open="obj[key]">
       <summary class="h3" @click.prevent="obj[key] = !obj[key]">
-        <!-- eslint-disable-next-line vue/no-v-text-v-html-on-component -->
-        <component v-text="i18n('labelAdvanced')" class="inline-block"
-                   :is="obj[key] ? 'h1' : 'h3'"/>
+        <h2 v-text="i18n('labelAdvanced')" class="inline-block"/>
       </summary>
       <section class="mb-1c">
         <div>
@@ -78,7 +82,7 @@
           <tooltip :content="i18n('labelXhrInjectHint')" align="start">
             <setting-check name="xhrInject">
               <span v-text="i18n('labelXhrInject', '<page>')"/>
-              <ruby v-text="i18n('labelXhrInjectNote')" class="ml-1"/>
+              <ruby v-text="i18n('labelXhrInjectNote')" class="ml-1 inline-block"/>
             </setting-check>
           </tooltip>
           <tooltip :content="i18n('labelFastInjectHint')" align="start">
@@ -128,7 +132,7 @@
 <script>
 import { i18n } from '@/common';
 import browser from '@/common/browser';
-import { kDownloads, KNOWN_INJECT_INTO, VM_DOCS_INJECT_INTO } from '@/common/consts';
+import { KNOWN_INJECT_INTO, VM_DOCS_INJECT_INTO } from '@/common/consts';
 import options from '@/common/options';
 import {
   kGmCookieHttpOnly, kGmDownloadViaApi, kScriptTemplate, kUpdateCron, kUpdateEnabledScriptsOnly,
@@ -154,15 +158,14 @@ const CAN_FAST_INJECT = __.MV3 || browser.contentScripts;
 </script>
 
 <script setup>
-import { noop, sendCmdDirectly } from '@/common';
-import { DEFAULT_UPDATE_CRON } from '@/common/cron';
+import { noop } from '@/common';
 import { onActivated, onDeactivated, reactive, ref, watch } from 'vue';
-import Tooltip from 'vueleton/lib/tooltip';
+import Tooltip from '@/common/ui/tooltip';
 import LocaleGroup from '@/common/ui/locale-group';
 import SettingCheck from '@/common/ui/setting-check';
 import SettingCron from '@/common/ui/setting-cron.vue';
-import SettingText from '@/common/ui/setting-text';
 import SettingsPopup from '@/common/ui/settings-popup.vue';
+import SettingText from '@/common/ui/setting-text';
 import VmImport from './vm-import';
 import VmExport from './vm-export';
 import VmMaintenance from './vm-maintenance';
@@ -173,15 +176,16 @@ import VmBlacklist from './vm-blacklist';
 import VmDateInfo from './vm-date-info';
 import { kbdTypable } from '@/common/keyboard';
 import hookSetting from '@/common/hook-setting';
+import { sendCmdDirectly } from '@/common/messaging';
+import { DEFAULT_UPDATE_CRON } from '@/common/options-defaults';
 
 const $el = ref();
-const $dlApi = ref();
+const dlApi = ref();
 const granting = ref();
 const settings = reactive({});
 const expose = ref();
 const updateMode = ref('disabled');
 let revokers;
-let dlApiInput;
 
 onActivated(() => {
   focusMe($el.value);
@@ -196,8 +200,6 @@ onActivated(() => {
   ];
   expose.value = Object.keys(options.get(EXPOSE)).map(k => [k, decodeURIComponent(k)]);
   // TODO: find out why using @click on <setting-check> fires twice
-  dlApiInput = $dlApi.value.$input;
-  dlApiInput.onclick = requestDownloadsPermission;
 });
 onDeactivated(() => {
   revokers.forEach(r => r());
@@ -208,15 +210,15 @@ function onUpdateModeChange({ target: { value } }) {
   if (value === 'disabled') options.set(kUpdateCron, '');
   else if (value === 'daily') options.set(kUpdateCron, DEFAULT_UPDATE_CRON);
 }
-async function requestDownloadsPermission() {
-  if (dlApiInput.checked) {
+async function requestDownloadsPermission(evt) {
+  if (evt ? evt.target.checked : dlApi.value) {
     granting.value = true;
-    store[kDownloads] ||= await browser.permissions.request({
-      permissions: [kDownloads]
+    const dl = store.downloads ||= await browser.permissions.request({
+      permissions: ['downloads'],
     }).catch(noop);
     granting.value = false;
     if (!__.MV3 && !browser.permissions.onAdded) {
-      sendCmdDirectly('SetPermissions', { [kDownloads]: store[kDownloads] });
+      sendCmdDirectly('SetPermissions', { downloads: dl });
     }
   }
 }
@@ -234,18 +236,21 @@ async function requestDownloadsPermission() {
   h1 {
     margin-top: 0;
   }
-  h3 {
-    margin: 0;
-  }
   summary.h3 {
     cursor: pointer;
-    margin-top: $tabPadTopY !important;
+    margin-bottom: calc($tabPadTopY / 2) !important;
     padding-left: calc($tabPadX / 2);
+    > * {
+      margin: 0;
+    }
     user-select: none;
     &:focus > *,
     &:hover > * {
       text-decoration: underline;
     }
+  }
+  [open] .h3 {
+    margin-top: $tabPadTopY !important;
   }
   ruby {
     color: var(--fill-8);

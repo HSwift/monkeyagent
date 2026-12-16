@@ -1,4 +1,5 @@
-import { i18n } from '@/common/util';
+import { i18n } from '.';
+import browser from './browser';
 
 export const INJECTED_DATA_ID = '1000';
 export const INJECTED_API_ID = '1001';
@@ -16,6 +17,7 @@ export const executeScript = __.MV3
     [RUN_AT]: runAt,
   }))[0];
 
+/** @return {Promise<?string>} Nothing on success, error text otherwise */
 export const registerInjector = async (isInstall) => {
   let api;
   try {
