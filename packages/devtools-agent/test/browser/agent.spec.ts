@@ -64,7 +64,11 @@ test('AI SDK browser loop backs off on rate limits and continues a multi-step to
                 },
               ],
             }
-          : { role: 'assistant', content: '已创建 agent.user.js，并读取当前网页标题。' };
+          : {
+              role: 'assistant',
+              content:
+                '已创建 agent.user.js，并读取当前网页标题。\n\n[ \\frac{\\sum\\text{通过漏洞数}}{\\sum\\text{漏洞总数}} ]',
+            };
     const payload = (delta: object, finish: string | null) => ({
       id: 'completion-' + calls,
       object: 'chat.completion.chunk',
@@ -140,6 +144,11 @@ test('AI SDK browser loop backs off on rate limits and continues a multi-step to
     await expect(
       panel.getByText('已创建 agent.user.js，并读取当前网页标题。', { exact: true }),
     ).toBeVisible();
+    const labels = panel.locator('math mfrac mtext');
+    await expect(labels).toHaveText(['通过漏洞数', '漏洞总数']);
+    const numerator = await labels.first().boundingBox();
+    const denominator = await labels.last().boundingBox();
+    expect(numerator!.y + numerator!.height).toBeLessThanOrEqual(denominator!.y);
   } finally {
     await context.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));

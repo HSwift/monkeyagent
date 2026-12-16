@@ -1,6 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math-extended';
+import rehypeKatex from 'rehype-katex';
+import type { PluggableList } from 'unified';
+import { remarkBracketMath } from './bracket-math';
 import { classHighlighter, highlightCode } from '@lezer/highlight';
 import {
   javascriptLanguage,
@@ -17,6 +21,7 @@ import { Check, Copy } from 'lucide-react';
 const FENCE = /^\s*(`{3,}|~{3,})/;
 const LIST_ITEM = /^\s{0,3}([-*+]|\d{1,9}[.)])\s/;
 const REFERENCE_DEFINITION = /^\s{0,3}\[[^\]]+\]:\s/m;
+const DISPLAY_MATH = /^\s*(?:\$\$|\\\[)/m;
 
 /** Advances fenced-code state by one line; returns the open fence marker ('' when outside). */
 function nextFence(line: string, fence: string) {
@@ -60,9 +65,7 @@ export function repairStreamingMarkdown(text: string) {
   // Close an unmatched opener, or drop it if nothing has streamed after it yet.
   const close = (marker: string) => {
     const trimmed = tail.trimEnd();
-    tail = trimmed.endsWith(marker)
-      ? trimmed.slice(0, -marker.length).trimEnd()
-      : trimmed + marker;
+    tail = trimmed.endsWith(marker) ? trimmed.slice(0, -marker.length).trimEnd() : trimmed + marker;
   };
   if ((tail.split('`').length - 1) % 2) close('`');
   if (countOutsideCode(tail, '**') % 2) close('**');
@@ -75,8 +78,8 @@ export function repairStreamingMarkdown(text: string) {
  * kept whole) so that only the last block re-renders while a reply streams.
  */
 export function splitMarkdownBlocks(text: string): string[] {
-  // Reference-style links/footnotes resolve across the whole document; render as one block.
-  if (REFERENCE_DEFINITION.test(text)) return [text];
+  // References and display equations can span blank lines.
+  if (REFERENCE_DEFINITION.test(text) || DISPLAY_MATH.test(text)) return [text];
   const blocks: string[] = [];
   let current: string[] = [];
   let fence = '';
@@ -247,17 +250,26 @@ const components: Components = {
   },
 };
 
-const REMARK_PLUGINS = [remarkGfm];
+const REMARK_PLUGINS = [remarkGfm, remarkMath, remarkBracketMath];
+const REHYPE_PLUGINS: PluggableList = [
+  [rehypeKatex, { output: 'mathml', trust: false, maxSize: 20, strict: 'ignore' }],
+];
 
 const MarkdownBlock = memo(function MarkdownBlock({ text }: { text: string }) {
   return (
-    <Markdown remarkPlugins={REMARK_PLUGINS} components={components}>
+    <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
       {text}
     </Markdown>
   );
 });
 
-export function MessageMarkdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
+export function MessageMarkdown({
+  text,
+  streaming = false,
+}: {
+  text: string;
+  streaming?: boolean;
+}) {
   const blocks = useMemo(
     () => splitMarkdownBlocks(streaming ? repairStreamingMarkdown(text) : text),
     [text, streaming],

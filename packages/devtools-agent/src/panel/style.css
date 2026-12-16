@@ -563,6 +563,13 @@ strong {
 .markdown .user-text {
   white-space: pre-wrap;
 }
+.markdown .katex:has(> math[display='block']) {
+  display: block;
+  overflow-x: auto;
+  text-align: center;
+  padding-block: 0.2em;
+  math-style: normal;
+}
 .markdown ul,
 .markdown ol {
   padding-left: 22px;

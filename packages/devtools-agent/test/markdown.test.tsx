@@ -10,6 +10,51 @@ import {
 afterEach(cleanup);
 
 describe('MessageMarkdown', () => {
+  const fraction = String.raw`\frac{\sum\text{通过漏洞数}}{\sum\text{漏洞总数}}`;
+
+  it.each([
+    ['square brackets in prose', '通过率为 [ ' + fraction + ' ]。'],
+    ['TeX display delimiters', '\\[\n' + fraction + '\n\\]'],
+    ['TeX inline delimiters', '\\(' + fraction + '\\)'],
+    ['dollar delimiters', '$' + fraction + '$'],
+    ['display dollars', '$$\n\n' + fraction + '\n\n$$'],
+  ])('typesets the Chinese fraction with %s', (_name, text) => {
+    const { container } = render(<MessageMarkdown text={text} />);
+    const rendered = container.querySelector('math mfrac');
+    expect(rendered?.querySelectorAll('mo')).toHaveLength(2);
+    expect([...rendered!.querySelectorAll('mtext')].map((part) => part.textContent)).toEqual([
+      '通过漏洞数',
+      '漏洞总数',
+    ]);
+  });
+
+  it('keeps bracketed formulas inside code and link labels literal', () => {
+    const brackets = '[ ' + fraction + ' ]';
+    const { container } = render(
+      <MessageMarkdown
+        text={[
+          '`' + brackets + '`',
+          '```txt',
+          brackets,
+          '```',
+          '',
+          brackets + '(https://example.com)',
+          '[ordinary text]',
+        ].join('\n')}
+      />,
+    );
+    expect(container.querySelector('math')).toBeNull();
+    expect(container.querySelector('pre code')?.textContent).toBe(brackets);
+    expect(screen.getByRole('link').textContent).toContain(fraction);
+  });
+
+  it('typesets a bracketed formula once its closing delimiter streams in', () => {
+    const { container, rerender } = render(<MessageMarkdown streaming text={'[ \\sqrt[3]{x_1}'} />);
+    expect(container.querySelector('math')).toBeNull();
+    rerender(<MessageMarkdown streaming text={'[ \\sqrt[3]{x_1} ]'} />);
+    expect(container.querySelector('math mroot msub')).toBeTruthy();
+  });
+
   it('renders GFM tables, task lists, strikethrough and autolinks', () => {
     const { container } = render(
       <MessageMarkdown
@@ -43,9 +88,7 @@ describe('MessageMarkdown', () => {
     expect(container.querySelector('.tok-keyword')?.textContent).toBe('const');
     expect(container.querySelector('.tok-string')?.textContent).toBe('"42"');
     expect(container.querySelector('.tok-comment')?.textContent).toBe('// note');
-    expect(container.querySelector('pre code')?.textContent).toBe(
-      'const answer = "42"; // note',
-    );
+    expect(container.querySelector('pre code')?.textContent).toBe('const answer = "42"; // note');
   });
 
   it('renders unknown languages as plain text', () => {

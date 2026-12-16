@@ -17,6 +17,8 @@ Dependencies are pinned in package.json and the repository pnpm lockfile. All ex
 | Lucide                                      | https://github.com/lucide-icons/lucide                 | ISC        | Icons                                                                 |
 | react-markdown                              | https://github.com/remarkjs/react-markdown             | MIT        | Response rendering without raw HTML                                   |
 | remark-gfm                                  | https://github.com/remarkjs/remark-gfm                 | MIT        | GitHub Flavored Markdown (tables, task lists, strikethrough, autolinks) |
+| remark-math-extended                        | https://github.com/duz52/remark-math-extended          | MIT        | TeX math delimiters in Markdown                                       |
+| rehype-katex / KaTeX                        | https://github.com/remarkjs/remark-math / https://github.com/KaTeX/KaTeX | MIT | Local TeX to MathML rendering                                       |
 | Lezer highlight                             | https://github.com/lezer-parser/highlight              | MIT        | Static syntax highlighting of chat code blocks                        |
 | clsx                                        | https://github.com/lukeed/clsx                         | MIT        | Class composition                                                     |
 | picomatch                                   | https://github.com/micromatch/picomatch                | MIT        | Glob pattern matching                                                 |

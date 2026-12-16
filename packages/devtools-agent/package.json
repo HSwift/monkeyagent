@@ -29,6 +29,8 @@
     "codemirror": "6.0.2",
     "idb": "8.0.4",
     "lucide-react": "1.70.0",
+    "micromark-util-character": "2.1.1",
+    "micromark-util-symbol": "2.0.1",
     "picomatch": "4.0.7",
     "quickjs-emscripten-core": "0.32.0",
     "radix-ui": "1.8.1",
@@ -37,7 +39,9 @@
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
     "react-resizable-panels": "4.19.0",
+    "rehype-katex": "7.0.1",
     "remark-gfm": "4.0.1",
+    "remark-math-extended": "6.1.1",
     "tldts": "7.5.3",
     "use-stick-to-bottom": "1.1.6",
     "zod": "4.6.7"
@@ -55,7 +59,9 @@
     "@vitejs/plugin-react": "6.2.1",
     "fake-indexeddb": "6.2.7",
     "jsdom": "31.0.0",
+    "micromark-util-types": "2.0.3",
     "typescript": "7.0.2",
+    "unified": "11.0.5",
     "vite": "8.3.6",
     "vitest": "5.1.0"
   }
