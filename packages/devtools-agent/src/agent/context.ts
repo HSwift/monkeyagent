@@ -51,17 +51,27 @@ async function fingerprint(messages: readonly ModelMessage[]) {
     .map((v) => v.toString(16).padStart(2, '0'))
     .join('');
 }
-/** Text estimate only; images have a fixed allowance. Provider usage calibrates later steps. */
-export function estimateContextTokens(value: unknown) {
-  let images = 0;
-  const text = JSON.stringify(value, function (key, item) {
-    if ((this?.type === 'file' && key === 'data') || (this?.type === 'image' && key === 'image')) {
-      images++;
-      return '[image data]';
+// The summarizer receives text only. Keep artifact references alongside each image
+// and leave the original bytes in model messages and checkpoint fingerprints.
+function contextJson(value: unknown, countAttachment?: () => void) {
+  return JSON.stringify(value, function (key, item) {
+    const type = this?.type;
+    const image =
+      (type === 'image-data' && key === 'data') || (type === 'image' && key === 'image');
+    const file = type === 'file' && key === 'data';
+    // All files have a fixed token allowance. Text summaries retain non-image file contents.
+    if (image || (file && (countAttachment || /^image(?:\/|$)/.test(this.mediaType)))) {
+      countAttachment?.();
+      return '[attachment data omitted]';
     }
     return item;
   });
-  return Math.ceil(encoder.encode(text ?? '').length / 4) + images * 1024;
+}
+/** Text estimate only; images have a fixed allowance. Provider usage calibrates later steps. */
+export function estimateContextTokens(value: unknown) {
+  let attachments = 0;
+  const text = contextJson(value, () => attachments++);
+  return Math.ceil(encoder.encode(text ?? '').length / 4) + attachments * 1024;
 }
 function completeEnds(messages: readonly ModelMessage[]) {
   const pending = new Map<string, number>();
@@ -83,7 +93,10 @@ function completeEnds(messages: readonly ModelMessage[]) {
   }
   return pending.size ? [] : ends;
 }
-function replacement(checkpoint: ContextCheckpoint, messages: readonly ModelMessage[]) {
+function replacement(
+  checkpoint: Pick<ContextCheckpoint, 'summary' | 'coveredMessages'>,
+  messages: readonly ModelMessage[],
+) {
   const tail = messages.slice(checkpoint.coveredMessages);
   const latestUser = messages.findLastIndex((message) => message.role === 'user');
   return [
@@ -146,15 +159,28 @@ export class ContextCompactor {
     const covered = view === messages ? 0 : previous!.coveredMessages;
     signal.throwIfAborted();
     const estimate = this.estimate(view);
-    const beforeTokens = Math.max(
-      estimate,
-      this.measured ? this.measured.tokens + estimate - this.measured.estimate : 0,
-    );
+    // Use the provider's count for the last request and estimate only the change.
+    const beforeTokens = this.measured
+      ? Math.max(0, this.measured.tokens + estimate - this.measured.estimate)
+      : estimate;
     this.lastEstimate = estimate;
     if (!this.options.limit || this.failed || beforeTokens < this.options.limit) return view;
     const ends = completeEnds(messages);
-    const cut = ends.at(-4); // Keep the latest three complete groups, including complete tool pairs.
-    if (cut === undefined || cut <= covered) return view;
+    const candidates = ends.slice(-4, -1).filter((end) => end > covered);
+    let cut = candidates[0];
+    if (cut === undefined) return view;
+    // Prefer three recent groups. When large tool results fill the retained tail,
+    // leave about 20% for new work while keeping the newest complete group intact.
+    const projectedUsage = (localEstimate: number) =>
+      Math.ceil((localEstimate * beforeTokens) / estimate);
+    for (const laterCut of candidates.slice(1)) {
+      const retained = replacement(
+        { coveredMessages: cut, summary: covered ? previous!.summary : '' },
+        messages,
+      );
+      if (projectedUsage(this.estimate(retained)) <= this.options.limit * 0.8) break;
+      cut = laterCut;
+    }
     // A lone old user request would be pinned again, so summarizing it cannot help.
     if (
       !messages
@@ -165,7 +191,7 @@ export class ContextCompactor {
     await this.options.status?.({ status: 'running', beforeTokens });
     try {
       const prefix = messages.slice(0, cut);
-      const transcript = canonical({
+      const transcript = contextJson({
         previousSummary: covered ? previous?.summary : undefined,
         messages: normalized(messages.slice(covered, cut)),
       });
@@ -193,8 +219,9 @@ export class ContextCompactor {
         afterTokens: 0,
       };
       const next = replacement(checkpoint, messages);
-      checkpoint.afterTokens = this.estimate(next);
-      if (checkpoint.afterTokens >= estimate)
+      const nextEstimate = this.estimate(next);
+      checkpoint.afterTokens = projectedUsage(nextEstimate);
+      if (checkpoint.afterTokens >= beforeTokens)
         throw new AgentError('compaction_failed', 'The summary did not reduce the context.');
       if (checkpoint.afterTokens >= this.options.limit)
         throw new AgentError(
@@ -205,8 +232,8 @@ export class ContextCompactor {
       await this.options.save(checkpoint);
       signal.throwIfAborted();
       this.options.checkpoint = checkpoint;
-      this.measured = undefined;
-      this.lastEstimate = checkpoint.afterTokens;
+      if (this.measured) this.measured = { tokens: checkpoint.afterTokens, estimate: nextEstimate };
+      this.lastEstimate = nextEstimate;
       await this.options.status?.({
         status: 'completed',
         beforeTokens,

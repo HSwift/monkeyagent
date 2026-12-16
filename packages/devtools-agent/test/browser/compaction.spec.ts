@@ -91,6 +91,9 @@ test('auto-compaction preserves state and steering, resumes, cancels, and reject
         content: mode === 'resume' ? 'Resumed from checkpoint.' : 'Compaction task completed.',
       };
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const promptTokens = Math.ceil(
+      Buffer.byteLength(JSON.stringify(payload.messages) + JSON.stringify(payload.tools)) / 4,
+    );
     const chunk = (delta: object, finish: string | null) => ({
       id: `call-${normal.length}`,
       object: 'chat.completion.chunk',
@@ -98,7 +101,13 @@ test('auto-compaction preserves state and steering, resumes, cancels, and reject
       model: 'test-model',
       choices: [{ index: 0, delta, finish_reason: finish }],
       ...(finish
-        ? { usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } }
+        ? {
+            usage: {
+              prompt_tokens: promptTokens,
+              completion_tokens: 10,
+              total_tokens: promptTokens + 10,
+            },
+          }
         : {}),
     });
     response.write(`data: ${JSON.stringify(chunk(delta, null))}\n\n`);

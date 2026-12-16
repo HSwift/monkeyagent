@@ -202,6 +202,51 @@ it('merges a prior summary with only the newly covered prefix on subsequent comp
   expect(next.saved[0].coveredMessages).toBeGreaterThan(first.saved[0].coveredMessages);
 });
 
+it('uses lower reported usage until new input actually crosses the threshold', async () => {
+  const { compactor, summarize, saved } = setup();
+  await compactor.prepare(history(4), signal());
+  compactor.observe(3000);
+  await compactor.prepare(history(6), signal());
+  expect(summarize).not.toHaveBeenCalled();
+  await compactor.prepare(history(8), signal());
+  expect(saved).toHaveLength(1);
+  expect(saved[0].beforeTokens).toBeGreaterThanOrEqual(10000);
+});
+
+it('counts inline tool screenshots once per image and keeps their bytes out of text summaries', async () => {
+  const { compactor, summarize } = setup();
+  const messages = history(4);
+  const screenshot = 'SCREENSHOT_BYTES'.repeat(25000);
+  const tool = messages[2];
+  if (tool.role !== 'tool' || tool.content[0].type !== 'tool-result')
+    throw new Error('Expected tool result');
+  tool.content[0].output = {
+    type: 'content',
+    value: [
+      { type: 'text', text: 'Saved /artifacts/screenshot.png' },
+      { type: 'image-data', data: screenshot, mediaType: 'image/png' },
+    ],
+  };
+  expect(await compactor.prepare(messages, signal())).toBe(messages);
+  expect(summarize).not.toHaveBeenCalled();
+  await compactor.prepare([...messages, ...history(6).slice(messages.length)], signal());
+  const transcript = summarize.mock.calls[0][0];
+  expect(transcript).toContain('/artifacts/screenshot.png');
+  expect(transcript).not.toContain('SCREENSHOT_BYTES');
+  expect(JSON.stringify(messages)).toContain(screenshot);
+});
+
+it('leaves room for subsequent steps when recent tool calls fill most of the threshold', async () => {
+  const { compactor, saved } = setup({ limit: 7000 });
+  const messages = history(4);
+  const compacted = await compactor.prepare(messages, signal());
+  expect(saved).toHaveLength(1);
+  expect(saved[0].afterTokens).toBeLessThan(7000 * 0.8);
+  expect(compacted.slice(-4)).toEqual(messages.slice(-4));
+  await compactor.prepare(history(5), signal());
+  expect(saved).toHaveLength(1);
+});
+
 it('uses provider input-token usage when available and includes system/tools in its estimate', async () => {
   const { compactor, summarize, saved } = setup({ limit: 20000 });
   const messages = history();
