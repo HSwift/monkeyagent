@@ -105,7 +105,7 @@ export interface RunRecord {
   model?: Pick<
     ModelSettings,
     'provider' | 'baseURL' | 'model' | 'supportsImages' | 'autoCompactTokenLimit'
-  >;
+  > & { contextWindow?: number };
   finishReason?: string;
   /** Model-facing definitions for this run, including dynamically registered MCP tools. */
   tools?: { name: string; description?: string; schema: unknown }[];
@@ -157,6 +157,8 @@ export interface ModelSettings {
   apiKey: string;
   supportsImages: boolean;
   theme: 'system' | 'light' | 'dark';
+  reportedContextWindow?: number;
+  contextWindowOverride?: number;
   autoCompactTokenLimit?: number;
 }
 export interface Snapshot {

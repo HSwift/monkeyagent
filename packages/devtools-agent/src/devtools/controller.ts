@@ -31,7 +31,14 @@ import {
 import { clearWorkspace, deleteSession } from '../workspace/cleanup';
 import { DEFAULT_SESSION_TITLE, SessionService } from '../workspace/session';
 import { siteWorkspaceId } from '../workspace/site';
-import { createModel, loadSettings, saveSettings, checkConnection } from '../model/settings';
+import {
+  createModel,
+  loadSettings,
+  saveSettings,
+  checkConnection,
+  contextBudget,
+  detectContextWindow,
+} from '../model/settings';
 import {
   loadMcpServers,
   loadMcpSiteSettings,
@@ -432,6 +439,8 @@ export class Controller {
         return saveSettings(args[0] as ModelSettings);
       case 'settings.check':
         return checkConnection(args[0] as ModelSettings);
+      case 'settings.contextWindow':
+        return detectContextWindow(args[0] as ModelSettings);
       case 'mcp.list':
         return loadMcpSiteSettings(this.mcpSite(args[0]));
       case 'mcp.save':
@@ -801,12 +810,13 @@ export class Controller {
       if (messages.filter((m) => m.role === 'user').length === 1)
         await this.session.patch({ title: lastText.slice(0, 60) || DEFAULT_SESSION_TITLE });
       const settings = await loadSettings();
+      const budget = contextBudget(settings);
       this.run.model = {
         provider: settings.provider,
         baseURL: settings.baseURL,
         model: settings.model,
         supportsImages: settings.supportsImages,
-        autoCompactTokenLimit: settings.autoCompactTokenLimit ?? 64000,
+        ...budget,
       };
       const target = await chrome.tabs.get(this.tabId);
       const targetUrl = target.url ?? this.targetUrl;
@@ -865,7 +875,7 @@ export class Controller {
       const session = this.session;
       const conversationId = this.conversationId;
       const context = new ContextCompactor({
-        limit: settings.autoCompactTokenLimit ?? 64000,
+        limit: budget.autoCompactTokenLimit,
         overhead: { instructions, tools: toolDefinitions },
         checkpoint: (await session.metadata()).context,
         summarize: async (transcript, maxOutputTokens, signal) => {

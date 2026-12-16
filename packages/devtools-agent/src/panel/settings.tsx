@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, LoaderCircle } from 'lucide-react';
 import { Modal, Button } from '../components/ui';
 import type { ModelSettings } from '../protocol/types';
 import type { ControllerClient } from '../protocol/client';
-import { DEFAULT_SETTINGS } from '../model/settings';
+import { contextBudget, DEFAULT_COMPACT_THRESHOLD, DEFAULT_SETTINGS } from '../model/settings';
 
 export function Settings({
   open,
@@ -20,18 +20,59 @@ export function Settings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [checked, setChecked] = useState(false);
+  const [lookup, setLookup] = useState<'idle' | 'loading' | 'missing' | 'failed'>('idle');
+  const lookupVersion = useRef(0);
+  const budget = contextBudget(settings);
+  const detect = useCallback(
+    async (draft: ModelSettings) => {
+      const version = ++lookupVersion.current;
+      setLookup('loading');
+      try {
+        const size = await client.call<number | null>('settings.contextWindow', draft);
+        if (version !== lookupVersion.current) return;
+        setSettings((current) => ({ ...current, reportedContextWindow: size ?? undefined }));
+        setLookup(size === null ? 'missing' : 'idle');
+      } catch {
+        if (version === lookupVersion.current) setLookup('failed');
+      }
+    },
+    [client],
+  );
   useEffect(() => {
+    let active = true;
     if (open) {
       setError('');
       setChecked(false);
+      setLookup('idle');
       client
         .call<ModelSettings>('settings.get')
-        .then(setSettings)
-        .catch((error) => setError(error.message));
+        .then((stored) => {
+          if (!active) return;
+          setSettings(stored);
+          if (stored.model && !stored.reportedContextWindow) void detect(stored);
+        })
+        .catch((error) => {
+          if (active) setError(error.message);
+        });
     }
-  }, [open]);
+    return () => {
+      active = false;
+      lookupVersion.current++;
+    };
+  }, [open, client, detect]);
   function change<K extends keyof ModelSettings>(key: K, value: ModelSettings[K]) {
-    setSettings((current) => ({ ...current, [key]: value }));
+    const modelChanged = key === 'baseURL' || key === 'model' || key === 'provider';
+    const connectionChanged = modelChanged || key === 'apiKey';
+    if (connectionChanged) {
+      lookupVersion.current++;
+      setLookup('idle');
+    }
+    setSettings((current) => ({
+      ...current,
+      ...(connectionChanged && { reportedContextWindow: undefined }),
+      ...(modelChanged && { contextWindowOverride: undefined }),
+      [key]: value,
+    }));
     setChecked(false);
   }
   async function save() {
@@ -115,6 +156,40 @@ export function Settings({
             placeholder="Stored locally in this extension"
           />
         </label>
+        <div className="context-window-field">
+          <label htmlFor="context-window">Context window (tokens)</label>
+          <div className="context-window-input">
+            <input
+              id="context-window"
+              type="number"
+              min="1"
+              step="1"
+              value={settings.contextWindowOverride ?? ''}
+              placeholder={settings.reportedContextWindow?.toString() ?? 'Enter token count'}
+              aria-describedby="context-window-report"
+              onChange={(event) =>
+                change(
+                  'contextWindowOverride',
+                  event.target.value === '' ? undefined : event.target.valueAsNumber,
+                )
+              }
+            />
+            <Button
+              disabled={lookup === 'loading' || !settings.model.trim() || !settings.baseURL}
+              onClick={() => void detect(settings)}
+            >
+              {lookup === 'loading' ? 'Detecting…' : 'Detect'}
+            </Button>
+          </div>
+          <div id="context-window-report" className="muted small" aria-live="polite">
+            {settings.reportedContextWindow
+              ? `Provider reported ${settings.reportedContextWindow.toLocaleString()} tokens. Leave blank to use this value.`
+              : lookup === 'missing'
+                ? 'Provider did not report a context window. You can enter it manually.'
+                : 'Detect the window from the provider or enter it manually.'}
+            {lookup === 'failed' && ' Model metadata lookup failed.'}
+          </div>
+        </div>
         <label>
           Auto-compact threshold (tokens)
           <input
@@ -131,8 +206,11 @@ export function Settings({
             }
           />
           <span className="muted small">
-            Estimated total input budget. Default 64000; 0 disables. Set below your model's context
-            limit to leave room for replies and summarization.
+            {budget.autoCompactTokenLimit <
+            (settings.autoCompactTokenLimit ?? DEFAULT_COMPACT_THRESHOLD)
+              ? `The context window caps this threshold at ${budget.autoCompactTokenLimit.toLocaleString()} tokens.`
+              : 'Estimated input budget. Default 64000. Set to 0 to disable.'}{' '}
+            Leave room for replies and summarization.
           </span>
         </label>
         <label className="checkbox-label">

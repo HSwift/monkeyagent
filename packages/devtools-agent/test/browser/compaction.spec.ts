@@ -12,6 +12,15 @@ test('auto-compaction preserves state and steering, resumes, cancels, and reject
     release!: () => void,
     summaryAborted = false;
   const server = createServer(async (request, response) => {
+    if (request.url === '/v1/models') {
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ data: [{ id: 'test-model', context_length: 32768 }] }));
+      return;
+    }
+    if (request.url?.startsWith('/v1/models/')) {
+      response.writeHead(404).end();
+      return;
+    }
     if (request.url?.startsWith('/effect')) {
       const label = new URL(request.url, 'http://localhost').searchParams.get('label')!;
       effects.set(label, (effects.get(label) ?? 0) + 1);
@@ -148,11 +157,18 @@ test('auto-compaction preserves state and steering, resumes, cancels, and reject
     await expect(panel.getByLabel('Auto-compact threshold (tokens)', { exact: false })).toHaveValue(
       '64000',
     );
-    await panel.getByLabel('Auto-compact threshold (tokens)', { exact: false }).fill('12000');
+    const windowField = panel.getByLabel('Context window (tokens)', { exact: true });
+    await expect(windowField).toHaveAttribute('placeholder', '32768');
+    await windowField.fill('12000');
+    await panel.getByLabel('Auto-compact threshold (tokens)', { exact: false }).fill('16000');
     await panel.getByRole('button', { name: 'Save settings', exact: true }).click();
     await expect
-      .poll(async () => (await rpc(frame, 'settings.get')).autoCompactTokenLimit)
-      .toBe(12000);
+      .poll(async () => await rpc(frame, 'settings.get'))
+      .toMatchObject({
+        autoCompactTokenLimit: 16000,
+        reportedContextWindow: 32768,
+        contextWindowOverride: 12000,
+      });
     await panel
       .getByRole('textbox', { name: 'Message Agent' })
       .fill('Keep the footer and complete all eight operations.');
@@ -177,6 +193,10 @@ test('auto-compaction preserves state and steering, resumes, cancels, and reject
     expect((await rpc(frame, 'repl.run', 'return state.count;')).value).toBe(8);
     expect([...effects.values()]).toEqual(Array(8).fill(1));
     const snapshot = await rpc(frame, 'snapshot');
+    expect(snapshot.run.model).toMatchObject({
+      contextWindow: 12000,
+      autoCompactTokenLimit: 12000,
+    });
     expect(snapshot.session.context).toMatchObject({
       summary: expect.stringContaining('HANDOFF_CHECKPOINT'),
       coveredMessages: expect.any(Number),
@@ -247,6 +267,20 @@ test('auto-compaction preserves state and steering, resumes, cancels, and reject
     expect(JSON.stringify(normal.at(-1).messages)).not.toContain(
       'PARTIAL_HANDOFF_MUST_NOT_BE_USED',
     );
+    await panel.getByRole('button', { name: 'Model settings', exact: true }).click();
+    await expect(windowField).toHaveValue('12000');
+    await windowField.fill('');
+    await expect(windowField).toHaveAttribute('placeholder', '32768');
+    await panel.getByLabel('Model name').fill('private-model');
+    await expect(windowField).toHaveAttribute('placeholder', 'Enter token count');
+    await panel.getByRole('button', { name: 'Detect', exact: true }).click();
+    await expect(panel.getByText(/Provider did not report a context window/)).toBeVisible();
+    await windowField.fill('96000');
+    await panel.getByRole('button', { name: 'Save settings', exact: true }).click();
+    await expect
+      .poll(async () => (await rpc(frame, 'settings.get')).contextWindowOverride)
+      .toBe(96000);
+    expect((await rpc(frame, 'settings.get')).reportedContextWindow).toBeUndefined();
   } finally {
     release?.();
     await context.close();

@@ -11,7 +11,9 @@ import {
 import type { CompactionStatus, ContextCheckpoint } from '../src/protocol/types';
 import { createTools } from '../src/agent/tools';
 import {
+  contextBudget,
   DEFAULT_SETTINGS,
+  detectContextWindow,
   loadSettings,
   saveSettings,
   validateSettings,
@@ -370,4 +372,43 @@ it('defaults old model settings, persists an adjustable threshold, and rejects i
   validateSettings({ ...settings, autoCompactTokenLimit: 0 });
   for (const limit of [-1, 1, 512, 1024.5, NaN, Infinity])
     expect(() => validateSettings({ ...settings, autoCompactTokenLimit: limit })).toThrow();
+  for (const size of [0, -1, 1.5, NaN, Infinity])
+    expect(() => validateSettings({ ...settings, contextWindowOverride: size })).toThrow();
+});
+
+it('reads the selected model window, falling back to its detail card and ignoring output limits', async () => {
+  const settings = {
+    ...DEFAULT_SETTINGS,
+    model: 'team/model',
+    baseURL: 'https://test.invalid/v1/',
+    apiKey: 'test-key',
+  };
+  const catalog = {
+    data: [
+      { id: 'another', context_length: 4096 },
+      { id: settings.model, max_completion_tokens: 8000 },
+    ],
+  };
+  const fetchModel = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(catalog))
+    .mockResolvedValueOnce(Response.json({ id: settings.model, max_model_len: 131072 }))
+    .mockResolvedValueOnce(Response.json(catalog))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+  vi.stubGlobal('fetch', fetchModel);
+  expect(await detectContextWindow(settings)).toBe(131072);
+  expect(fetchModel.mock.calls[1]).toEqual([
+    'https://test.invalid/v1/models/team%2Fmodel',
+    expect.objectContaining({ headers: { Authorization: 'Bearer test-key' } }),
+  ]);
+  expect(await detectContextWindow(settings)).toBeNull();
+});
+
+it('uses the override, then the reported window, and keeps a disabled threshold at zero', () => {
+  const settings = { ...DEFAULT_SETTINGS, reportedContextWindow: 32000 };
+  expect(contextBudget(settings).autoCompactTokenLimit).toBe(32000);
+  expect(contextBudget({ ...settings, contextWindowOverride: 120000 }).autoCompactTokenLimit).toBe(
+    64000,
+  );
+  expect(contextBudget({ ...settings, autoCompactTokenLimit: 0 }).autoCompactTokenLimit).toBe(0);
 });

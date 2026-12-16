@@ -5,6 +5,7 @@ import { AgentError } from '../protocol/errors';
 import { toolInputHint } from '../agent/messages';
 
 const KEY = 'monkeyagent:model:v1';
+export const DEFAULT_COMPACT_THRESHOLD = 64000;
 export const DEFAULT_SETTINGS: ModelSettings = {
   provider: 'openai-compatible',
   baseURL: 'https://api.openai.com/v1',
@@ -12,7 +13,7 @@ export const DEFAULT_SETTINGS: ModelSettings = {
   apiKey: '',
   supportsImages: false,
   theme: 'system',
-  autoCompactTokenLimit: 64000,
+  autoCompactTokenLimit: DEFAULT_COMPACT_THRESHOLD,
 };
 export async function loadSettings(): Promise<ModelSettings> {
   if (!globalThis.chrome?.storage?.local)
@@ -25,7 +26,7 @@ export async function saveSettings(settings: ModelSettings) {
   if (globalThis.chrome?.storage?.local) await chrome.storage.local.set({ [KEY]: settings });
   else localStorage.setItem(KEY, JSON.stringify(settings));
 }
-export function validateSettings(settings: ModelSettings) {
+function validateEndpoint(settings: ModelSettings) {
   const url = new URL(settings.baseURL);
   if (
     !['http:', 'https:'].includes(url.protocol) ||
@@ -39,6 +40,16 @@ export function validateSettings(settings: ModelSettings) {
       'API URL must be an HTTP(S) base URL without credentials, query or fragment.',
     );
   if (!settings.model.trim()) throw new AgentError('invalid_settings', 'Model name is required.');
+}
+export function validateSettings(settings: ModelSettings) {
+  validateEndpoint(settings);
+  for (const size of [settings.contextWindowOverride, settings.reportedContextWindow]) {
+    if (size !== undefined && (!Number.isSafeInteger(size) || size <= 0))
+      throw new AgentError(
+        'invalid_settings',
+        'Context window must be a positive integer in tokens.',
+      );
+  }
   const limit = settings.autoCompactTokenLimit;
   if (
     limit !== undefined &&
@@ -48,6 +59,51 @@ export function validateSettings(settings: ModelSettings) {
       'invalid_settings',
       'Auto-compact threshold must be 0 (disabled) or an integer of at least 1024 tokens.',
     );
+}
+export function contextBudget(settings: ModelSettings) {
+  const contextWindow = settings.contextWindowOverride ?? settings.reportedContextWindow;
+  const threshold = settings.autoCompactTokenLimit ?? DEFAULT_COMPACT_THRESHOLD;
+  return { contextWindow, autoCompactTokenLimit: Math.min(threshold, contextWindow ?? threshold) };
+}
+
+// Model catalogs may omit the window, or only include it on the individual model.
+export async function detectContextWindow(settings: ModelSettings): Promise<number | null> {
+  validateEndpoint(settings);
+  const base = settings.baseURL.replace(/\/+$/, '');
+  const init: RequestInit = {
+    headers: settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {},
+    credentials: 'omit',
+    redirect: 'error',
+    signal: AbortSignal.timeout(6000),
+  };
+  async function metadata(path: string) {
+    const response = await fetch(base + path, init);
+    if (response.status === 404 || response.status === 405) return null;
+    if (!response.ok)
+      throw new AgentError('model_metadata', `Model lookup returned HTTP ${response.status}.`);
+    return response.json();
+  }
+  function windowSize(card: Record<string, unknown> | null | undefined) {
+    if (card?.id !== settings.model) return null;
+    for (const field of [
+      card.context_length,
+      card.max_model_len,
+      card.max_context_length,
+      card.context_window,
+    ]) {
+      const size = typeof field === 'string' && /^\d+$/.test(field) ? Number(field) : field;
+      if (typeof size === 'number' && Number.isSafeInteger(size) && size > 0) return size;
+    }
+    return null;
+  }
+  const list = await metadata('/models');
+  if (Array.isArray(list?.data)) {
+    const size = windowSize(
+      list.data.find((card: { id?: string } | null) => card?.id === settings.model),
+    );
+    if (size !== null) return size;
+  }
+  return windowSize(await metadata(`/models/${encodeURIComponent(settings.model)}`));
 }
 export function createModel(settings: ModelSettings) {
   validateSettings(settings);

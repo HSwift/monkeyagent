@@ -1337,6 +1337,14 @@ strong {
 .settings-form .checkbox-label input {
   margin: 0;
 }
+.context-window-field,
+.context-window-input {
+  display: grid;
+  gap: 6px;
+}
+.context-window-input {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
 .form-actions {
   display: flex;
   justify-content: flex-end;
