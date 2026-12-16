@@ -903,7 +903,8 @@ export class Controller {
         // An explicit condition is required; omitting stopWhen falls back to the SDK default cap.
         stopWhen: () => false,
         toolCallConcurrency: 1,
-        maxRetries: 1,
+        // The SDK backs off per model request (2, 4, 8, 16, 32 s by default).
+        maxRetries: 5,
         instructions,
         prepareStep: async ({ initialMessages, responseMessages, stepNumber }) => {
           this.run!.status = 'generating';

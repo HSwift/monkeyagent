@@ -2,12 +2,26 @@ import { routeExampleSite } from './helpers';
 import { test, expect, chromium } from '@playwright/test';
 import { createServer } from 'node:http';
 
-test('AI SDK browser loop streams a multi-step tool call conversation and persists tool results', async () => {
+test('AI SDK browser loop backs off on rate limits and continues a multi-step tool conversation', async () => {
   let calls = 0;
   const requests: any[] = [];
+  const secondStepAttempts: number[] = [];
   const server = createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
+    if (calls === 1) {
+      secondStepAttempts.push(performance.now());
+      if (secondStepAttempts.length <= 2) {
+        response.writeHead(secondStepAttempts.length === 1 ? 500 : 429, {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*',
+        });
+        response.end(
+          JSON.stringify({ error: { message: 'InternalError.Algo: [Too many requests.]' } }),
+        );
+        return;
+      }
+    }
     requests.push(JSON.parse(body));
     calls++;
     response.writeHead(200, {
@@ -88,11 +102,14 @@ test('AI SDK browser loop streams a multi-step tool call conversation and persis
     await panel.getByRole('button', { name: 'Save settings', exact: true }).click();
     await panel.getByRole('textbox', { name: 'Message Agent' }).fill('创建脚本并读取网页标题');
     await panel.getByRole('button', { name: 'Send message', exact: true }).click();
-    await expect(panel.getByText('Completed', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Completed', { exact: true })).toBeVisible({ timeout: 20000 });
     await expect(
       panel.getByText('已创建 agent.user.js，并读取当前网页标题。', { exact: true }),
     ).toBeVisible();
     expect(calls).toBe(3);
+    expect(secondStepAttempts).toHaveLength(3);
+    expect(secondStepAttempts[1] - secondStepAttempts[0]).toBeGreaterThanOrEqual(1950);
+    expect(secondStepAttempts[2] - secondStepAttempts[1]).toBeGreaterThanOrEqual(3950);
     expect(
       requests[1].messages.some(
         (message: any) => message.role === 'tool' && message.content.includes('"success":true'),
